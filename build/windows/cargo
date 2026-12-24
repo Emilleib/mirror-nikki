@@ -1,0 +1,16 @@
+#!/bin/bash
+# cargo for Windows from another system: build/windows/cargo build --release. Needs mingw-w64 (on Arch: mingw-w64-gcc) and
+# rustup target add x86_64-pc-windows-gnu. RUSTFLAGS are kept; the icon and the app's description are linked in with APP=1.
+here=$(cd "$(dirname "$0")" && pwd)
+flags="-C target-feature=+crt-static $RUSTFLAGS"
+if [ -n "$APP" ]; then
+  made=$(mktemp -d); trap 'rm -rf "$made"' EXIT
+  x86_64-w64-mingw32-windres -I "$here" "$here/app.rc" -O coff -o "$made/app.o" || exit 1
+  to=${XDG_CACHE_HOME:-$HOME/.cache}/mirror-nikki-build; mkdir -p "$to"
+  cmp -s "$made/app.o" "$to/app.o" || cp "$made/app.o" "$to/app.o" # a place that stays, or all would be built anew each time
+  flags="$flags -C link-arg=$to/app.o"
+fi
+unset RUSTFLAGS
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS=$flags CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
+command=$1; shift
+cargo "$command" --target x86_64-pc-windows-gnu "$@"

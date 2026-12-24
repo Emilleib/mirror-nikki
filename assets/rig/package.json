@@ -1,0 +1,6 @@
+{
+  "name": "rig-tools",
+  "private": true,
+  "description": "Iki's tools for rigging a picture, fetched when the user first asks for it",
+  "dependencies": { "@ikijs/mcp": "0.54.0" }
+}

@@ -1,0 +1,96 @@
+# How Mirror Nikki works
+
+For whoever changes the app itself, person or agent. To add something to it, a module is usually enough: see `modules/README.md`.
+
+## How it is made
+
+In `src/`, which the names below leave out:
+
+- `main.rs` and `window/`: the program, its two windows, and the file for each system
+- `figure/`: models and pictures, how they move, how they are drawn, and rigging
+- `panel/`: the panel's pages, its colours, and its drawing
+- `chat/`: the conversation, services and Claude Code
+- `modules/`: modules in Lua, and those that are programs. The modules that come along are in the `modules/` folder beside `src/`
+- `sound/`: voice and microphone, with a file for each system
+- `system/`: what else systems have in ways of their own, and where on the screen things stand
+
+In more detail:
+
+- `figure/model.rs` reads and checks an `.iki`; `figure/pose.rs` bends it; `figure/motion.rs` moves it. Ported from @ikijs/engine 0.16.0 (MIT).
+  Not there yet, and refused with a reason where it matters: clips, expressions, hair chains, occlusion, non-PNG textures.
+- `figure/raster.rs` draws on the processor, front to back, eight pixels at a time with AVX2, else one. Each piece's
+  triangles first note which texel every pixel wants, and a whole row is then read at once: they are only a few pixels wide.
+  OpenGL was left out on purpose: the driver alone took 90 MB here (Mesa, AMD), and the figure takes 9.
+- `figure/stage.rs` shrinks the textures to what the figure's size on screen needs, and says whether it moved visibly (0.02 pixels). The window looks sixty
+  times a second, and passes over every other look while it only drifts: about 33 drawings a second instead of 60;
+  only then is it drawn. `window/mod.rs` is what the windows do, `window/x11.rs`, `window/mac.rs` and `window/windows.rs` are the windows themselves, `system/place.rs` where it stands.
+- `modules/mod.rs` is Lua: each module has one of its own, without `io`, `os`, `require` or `load`, with 64 MB and a second for
+  each call. A page is drawn anew after every event, by egui. `panel/desk.rs` is what stands in the panel, `panel/theme.rs` its colours,
+  `panel/paint.rs` draws egui's triangles on the processor. `window/panel.rs` is its window: XKB keys with compose, clipboard. No input
+  methods yet (Chinese, Japanese), and only the letters of the fonts inside: JetBrains Mono (OFL, assets/FONT-LICENSE) and egui's own (Latin, Greek, Cyrillic, some emoji).
+- Kept in `~/.config/mirror-nikki` (macOS: `~/Library/Application Support/mirror-nikki`, Windows: `%APPDATA%\mirror-nikki`): `settings.json`, `float.json`, `kept/MODULE.json`, `modules/` with the user's own.
+- `tests/same.rs` compares the figure with the original engine, whose answers `tests/tools/original_engine.js` writes; without them it checks
+  nothing. `tests/desk.rs` types and clicks in the panel without a window. `tests/tools/speed.rs` times a frame.
+  Tests build fastest with `cargo test --profile quick`.
+
+## More decisions
+
+- The core is the figure, its buttons, the panel and the list of modules. Everything else is a module, off until chosen.
+- LLM, Chat and History (`chat/talk.rs`) are part of the app, not Lua: no module sees the key or the network. `chat/service.rs` speaks
+  OpenAI's API over ureq and rustls, never follows a redirect, and gives a key only to the service it was typed for. `chat/turn.rs` is
+  the conversation: the model answers on a thread, tools run in the window's own, and an eventfd wakes its loop.
+- Keys are in `llm.key`, `ears.key` and `voice.key`, readable by this account alone, not encrypted. Voice and Listening use the
+  LLM's service unless they have an address of their own.
+- `sound/mod.rs` speaks PulseAudio's protocol itself (PipeWire understands it), so no system library is needed. Services must answer in
+  wav: there is no mp3 decoder. Listening ends after 1.6 s of silence, or when the microphone is pressed again.
+- `SOUND=1 cargo test --profile quick --test sound` needs a sound system whose default source is the monitor of its default sink.
+- Whatever a tool keeps gets a line in the chat, also if the module does not say so or fails afterwards. The model's word is not
+  taken for it.
+- `LIVE=MODEL cargo test --profile quick --test talk live -- --nocapture` talks with a real model of Ollama.
+- Claude Code as the LLM (`chat/mind.rs`): `claude -p` in one folder, one session a chat. The modules' tools and the question for leave
+  reach it over MCP, from a server inside the app that lives for one message, behind a token made for it. Unless the user follows
+  their own Claude Code settings it runs with `--restricted`, and every edit and command waits for Allow.
+- `LIVE=haiku cargo test --profile quick --test mind live -- --nocapture` tries the real one in a scratch folder, on your plan.
+- Texts never call the character he or she: anyone can be on show. A button's label is a word or two.
+- The look (`figure/looks.rs`, kept in the data folder's `look/`): Nikki, pictures (`figure/pictures.rs`: at least one; others for speaking,
+  blinking, listening, thinking) or an .iki model. `panel/dress.rs` is Look and Colours under More. Hair chains in a model are passed over.
+- "Rig this picture" (`figure/rig.rs`) runs Claude Code with Iki's tools, fetched by npm at the versions in `assets/rig`; it needs Node.js
+  and a Chromium browser on the computer, the rest of the app does not. `LIVE_RIG=haiku PICTURE=x.png cargo test --profile quick
+  --test look rigging_begins -- --nocapture` tries the start of it for real, on your plan.
+- Schedule's scripts (`modules/scripts.rs`): plain files in the data folder's `automations/`, or where the user says. Each is allowed once, by
+  the hash of its contents, in Chat or on the page, and a copy of exactly that is what runs; no model is needed for it. Only the app's own
+  Schedule gets `app.scripts`, never a module of the user's.
+- What can grow long is searched, folded or scrolled: More shows a line for each module and the rest when it is opened. What a program may do
+  is always shown before it is turned on.
+- MCP servers as modules (`modules/program.rs`): the app is the client, over stdin and stdout. They run on threads, so `chat/turn.rs` goes on when
+  one has answered. `modules/README.md` has the guide.
+- How the user is asked for leave (`chat/ask.rs`): in one short sentence that names what is about to happen, put another way each time. No model words it.
+- Programs can ask the user midway (MCP elicitation), tell what they are at (progress), have settings, and work in the background: then
+  the call stays open in `modules/program.rs` (`Job`), and `chat/talk.rs` begins a turn of its own with the news (`End`, role `report`).
+- Undo: any tool, in Lua or a program, can return what takes it back. The value is kept with the chat line (`turn::Undo`), and only
+  the module understands it.
+- A module of the user's own is off again after any change to its files, until the user turns it on.
+- Heavy or shared work (HTTP, sound, timers, secrets) is Rust, offered to Lua as functions of `app`.
+
+## Building for the Mac
+
+`build/mac/build.sh` makes the Mac program on Linux; the first lines of `build/mac/cargo` say what that needs. `build/mac/stubs.py` lists the functions
+used of Apple's libraries: a new one goes in there, under the library it is really in, or the program does not start. `sound/` has
+the sound of each system. macOS does not end children with their parent, so `system/bound.rs` starts them through this program.
+
+## Building for Windows
+
+`build/windows/build.sh` makes `mirror-nikki.exe` on Linux with mingw-w64; the first lines of `build/windows/cargo` say what that needs. It is
+one file that loads only what Windows has. What systems have in ways of their own, apart from windows and sound, is in `system/`.
+
+- `window/windows.rs`: layered windows with an alpha channel. Where nothing is drawn, a click goes to what lies behind, until the pointer is over the
+  figure. An app that covers the whole screen covers the taskbar too, so the figure may then stand down there.
+- `system/bound.rs`: a job object ends what the app started, even if the app is killed.
+- Claude Code must be the one with `claude.exe`: Windows gives npm's `claude.cmd` no text of several lines.
+- Modules name their program without an ending (`./water`), and `water.exe` is found.
+- Tests under Wine, with a prefix of its own and without a screen, or Wine changes the menu and file types of whoever runs it:
+
+      export WINEPREFIX=/tmp/some-folder WINEDLLOVERRIDES="winemenubuilder.exe=;mscoree=;mshtml="; unset DISPLAY WAYLAND_DISPLAY
+      APP=1 build/windows/cargo build --profile quick --target-dir target/windows
+      export APP=$PWD/target/windows/x86_64-pc-windows-gnu/quick/mirror-nikki.exe CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine
+      build/windows/cargo test --profile quick --target-dir target/windows

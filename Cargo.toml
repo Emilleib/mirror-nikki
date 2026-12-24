@@ -1,0 +1,63 @@
+[package]
+name = "mirror-nikki"
+version = "0.1.0"
+edition = "2024"
+description = "A small companion for your desktop"
+license = "MIT"
+repository = "https://github.com/Emilleib/mirror-nikki"
+
+[dependencies]
+egui = { version = "0.35.0", default-features = false, features = ["default_fonts"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+libc = "0.2.192"
+mlua = { version = "0.12.3", features = ["lua54", "vendored", "serde"] }
+png = "0.18"
+regex-lite = "0.1.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11.3"
+ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["event", "fs", "mm", "process"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Media", "Win32_Media_Audio", "Win32_Security", "Win32_Security_Cryptography", "Win32_System_Console", "Win32_System_DataExchange", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+futures = { version = "0.3", default-features = false, features = ["std", "executor"] }
+kbvm = { version = "0.1.7", features = ["compose", "x11"] }
+pulseaudio = "0.3.2"
+x11rb = { version = "0.13", features = ["cursor", "randr", "resource_manager", "shm"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSAttributedString", "NSColor", "NSCursor", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSPanel", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSScreen", "NSText", "NSTextInputClient", "NSTrackingArea", "NSView", "NSWindow"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes", "CFData", "CFString"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGColorSpace", "CGDataProvider", "CGImage"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSAttributedString", "NSDate", "NSEnumerator", "NSGeometry", "NSObjCRuntime", "NSRange", "NSRunLoop", "NSString"] }
+
+# Small programs for the tests and for measuring. Cargo calls them examples: cargo run --release --example speed
+[[example]]
+name = "speed"
+path = "tests/tools/speed.rs"
+
+[[example]]
+name = "strip"
+path = "tests/tools/strip.rs"
+
+[[example]]
+name = "stand_in"
+path = "tests/tools/stand_in.rs"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# For tests: as fast to run, much faster to build.
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16

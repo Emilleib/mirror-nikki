@@ -1,0 +1,6 @@
+# One static file: nothing of the system's is loaded, not even libc.
+[build]
+target = "x86_64-unknown-linux-gnu"
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -1,0 +1,8 @@
+#!/bin/bash
+# cargo for macOS from another system: build/mac/cargo build --release. Once before: python3 -m venv ~/.local/share/mac-build/venv,
+# its pip install ziglang==0.17.1, and rustup target add aarch64-apple-darwin.
+here=$(cd "$(dirname "$0")" && pwd); at=${MAC_BUILD:-$HOME/.local/share/mac-build}
+python3 "$here/stubs.py" "$at/stubs"
+export MACOSX_DEPLOYMENT_TARGET=12.0 SDKROOT=$at/stubs AR_aarch64_apple_darwin=ar CC_aarch64_apple_darwin=$here/cc CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=$here/cc
+command=$1; shift
+exec cargo "$command" --target aarch64-apple-darwin "$@"

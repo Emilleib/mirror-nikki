@@ -1,0 +1,7 @@
+{
+  "title": "Schedule",
+  "about": "Reminds you at set times, once or repeatedly, and runs scripts then, while the app is open. With LLM and Chat on, it can also have things done, and scripts written. You see and allow each script first; one can do anything on this computer that you can.",
+  "rules": "When they want something to happen at a set time or again and again, make a job, not a task: a due date alone reminds nobody. One request is one job: for every so many minutes, hours or days use repeat every, never a job for each time. Jobs run only while this app is open. If a script can do it alone, save one first (script_save), then make a job of kind run with its name as the text. For what needs your judgement, use kind do instead. A script does one thing with nobody there: it must ask nothing, use whole paths, and print one short sentence worth hearing, or nothing if there is no news. Never put passwords or keys into one, and save none that nobody asked for.",
+  "settings": [{ "name": "FOLDER", "title": "Folder for the scripts", "hint": "automations, in the app's own folder" }],
+  "icon": [[6, 17, 18, 17], [18, 17, 16, 14], [16, 14, 16, 9], [16, 9, 14, 6], [14, 6, 10, 6], [10, 6, 8, 9], [8, 9, 8, 14], [8, 14, 6, 17], [11, 20, 13, 20], [12, 3, 12, 6]]
+}
