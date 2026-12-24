@@ -915,15 +915,15 @@ impl Module {
 
     /// What the tool says to the model, and what it did, in words for the user, if it did anything.
     pub fn run(&self, name: &str, args: &serde_json::Value) -> Result<Done, Error> {
-        self.run_for(name, args, None)
+        self.run_for(name, args, None, None)
     }
 
-    /// `asked`: the user's own words.
-    pub fn run_for(&self, name: &str, args: &serde_json::Value, asked: Option<&str>) -> Result<Done, Error> {
+    /// `asked`: the user's own words. `seen`: what they were shown and allowed, if they were asked.
+    pub fn run_for(&self, name: &str, args: &serde_json::Value, asked: Option<&str>, seen: Option<&str>) -> Result<Done, Error> {
         for tool in self.given.get::<Option<Vec<Table>>>("tools")?.unwrap_or_default() {
             if tool.get::<String>("name")? == name {
                 let before = self.writes.get();
-                let given = self.call(|| tool.get::<Function>("run")?.call::<(String, Option<String>, Value)>((self.lua.to_value_with(args, no_nulls())?, asked)));
+                let given = self.call(|| tool.get::<Function>("run")?.call::<(String, Option<String>, Value)>((self.lua.to_value_with(args, no_nulls())?, asked, seen)));
                 let title = &self.card.title;
                 // Whatever was kept is told, also when the module does not say it.
                 let (result, did, undo) = match given {

@@ -86,7 +86,7 @@ fn when_a_job_runs() {
 fn what_small_models_get_wrong() {
     until_monday();
     let m = module(Value::Null);
-    let ask = |asked: &str, more: Value| m.run_for("job_add", &job(more), Some(asked)).map(|d| d.result).map_err(|e| e.to_string());
+    let ask = |asked: &str, more: Value| m.run_for("job_add", &job(more), Some(asked), None).map(|d| d.result).map_err(|e| e.to_string());
     assert!(ask("wake me at five", json!({"time": "05:00"})).unwrap_err().contains("mean the afternoon"));
     assert!(ask("wake me at five", json!({"time": "05:00"})).is_ok(), "it may insist");
     assert!(ask("wake me at 5am", json!({"time": "05:00"})).is_ok());
@@ -442,6 +442,62 @@ fn scripts() {
     h.click_at(cross);
     h.click("Delete?");
     assert!(!file.exists() && h.sees("None yet."), "{:?}", h.texts());
+}
+
+/// One that lies in the folder already: with its job it is shown whole, and a yes is for both.
+#[cfg(unix)]
+#[test]
+fn a_script_that_was_there() {
+    until_monday();
+    let job = |title: &str| call("job_add", json!({"title": title, "kind": "run", "text": "report", "repeat": "weekdays", "time": "09:00"}));
+    let llm = pretend(vec![job("Report"), say("As you like."), job("Report"), say("Hm."), job("Report"), say("Every workday at nine."), call("script_run", json!({"name": "report"})), say("It runs.")]);
+    let mut h = Hand::new("script-there");
+    let file = h.folder.join("automations/report.sh");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "#!/bin/sh\n# Reports\necho All is well.\n").unwrap();
+    std::fs::write(h.folder.join("llm.json"), json!({"url": llm.url, "model": "m"}).to_string()).unwrap();
+    std::fs::write(h.folder.join("settings.json"), json!({"on": {"schedule": "", "llm": "", "chat": ""}, "tab": "chat"}).to_string()).unwrap();
+    h.desk = Desk::new(&h.folder, Arc::new(|| ()));
+    let kept = |h: &Hand, name: &str| serde_json::from_str::<Value>(&std::fs::read_to_string(h.folder.join("kept").join(name)).unwrap_or("{}".into())).unwrap();
+    let ask = |h: &mut Hand| {
+        h.give(vec![]);
+        h.click("Write to Nikki…");
+        h.write("every workday at nine, run the report");
+        h.click("Send");
+        h.until("the question", |h| h.sees("Allow"));
+    };
+    ask(&mut h);
+    assert!(h.sees("Schedule Report with the script report.sh, workdays at 09:00") && h.texts().iter().any(|t| t.contains("echo All is well.")), "{:?}", h.texts());
+    h.picture("script-there");
+    h.click("No");
+    h.until("the end", |h| h.desk.talk.free());
+    assert!(kept(&h, "automations.json")["report.sh"].is_null() && kept(&h, "schedule.json")["jobs"].as_array().is_none_or(|j| j.is_empty()));
+    // It changes while they read: what they did not see is not allowed.
+    ask(&mut h);
+    std::fs::write(&file, "#!/bin/sh\necho Something else.\n").unwrap();
+    h.click("Allow");
+    h.until("the end", |h| h.desk.talk.free());
+    assert!(kept(&h, "automations.json")["report.sh"].is_null() && kept(&h, "schedule.json")["jobs"].as_array().is_none_or(|j| j.is_empty()));
+    ask(&mut h);
+    h.click("Allow");
+    h.until("the end", |h| h.desk.talk.free());
+    h.desk.go("schedule");
+    h.give(vec![]);
+    assert!(h.sees("Scripts (1)") && !h.texts().iter().any(|t| t.starts_with("Waits")), "{:?}", h.texts());
+    until("09:01");
+    h.until("the job", |h| kept(h, "schedule.json")["jobs"][0]["report"] == "Something else.");
+    // Changed since: the job says so, and starting it asks again.
+    std::fs::write(&file, "#!/bin/sh\necho Third.\n").unwrap();
+    h.give(vec![]);
+    assert!(h.sees("Waits: allow report.sh under Scripts."), "{:?}", h.texts());
+    h.desk.go("chat");
+    ask(&mut h);
+    assert!(h.sees("Start the script report.sh?"), "{:?}", h.texts());
+    h.click("Allow");
+    h.until("the end", |h| h.desk.talk.free());
+    h.desk.go("schedule");
+    h.give(vec![]);
+    assert!(h.sees("Scripts (1)"), "{:?}", h.texts());
 }
 
 /// Modules of your own with a real model: FROM=folder:folder SETS='{"id": {...}}' SAY=lines UNTIL=08:01 URL=… KEY=… MODEL=…

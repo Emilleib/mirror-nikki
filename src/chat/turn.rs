@@ -131,6 +131,7 @@ struct Asking {
     tell: Sender<Outcome>,
     name: String,
     args: Value,
+    shown: String, // what they are asked, whole
 }
 
 enum News {
@@ -343,7 +344,8 @@ impl Turn {
                     Ok(leave) => leave.filter(|_| !self.free),
                     Err(err) => return Used::Done(Err(err.to_string())),
                 };
-                let Some(leave) = leave else { return Used::Done(m.run_for(name, &args, Some(&self.asked)).map_err(|e| e.to_string())) };
+                let Some(leave) = leave else { return Used::Done(m.run_for(name, &args, Some(&self.asked), None).map_err(|e| e.to_string())) };
+                let shown = leave.clone();
                 let (title, detail) = leave.split_once('\n').unwrap_or((&leave, ""));
                 let mut about = About::plain(title.into(), &Value::Null);
                 about.detail = detail.into();
@@ -351,7 +353,7 @@ impl Turn {
                 let (tell, outcome) = channel();
                 self.aloud.push(ask::aloud(&about.title));
                 self.leaves.push(Leave { about, seen: false, answer });
-                self.asking.push(Asking { said, tell, name: name.into(), args });
+                self.asking.push(Asking { said, tell, name: name.into(), args, shown });
                 Used::Waits(outcome)
             }
             Some(Hand::Program { it, .. }) if self.news_only && it.caller().is_long(name) => Used::Done(Err("nothing new may begin now. Tell them how it ended; they decide what comes next".into())),
@@ -423,7 +425,7 @@ impl Turn {
             let a = self.asking.swap_remove(at);
             let done = if !yes { Err("The user said no. Do not try it another way; go on without it or ask what they want instead.".into()) } else {
                 match self.mine(modules).into_iter().find(|m| m.knows(&a.name)) {
-                    Some(Hand::Lua(m)) => m.run_for(&a.name, &a.args, Some(&self.asked)).map_err(|e| e.to_string()),
+                    Some(Hand::Lua(m)) => m.run_for(&a.name, &a.args, Some(&self.asked), Some(&a.shown)).map_err(|e| e.to_string()),
                     _ => Err("that module is off now".into()),
                 }
             };

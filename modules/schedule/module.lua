@@ -472,6 +472,8 @@ local function editor(ui)
   end)
 end
 
+local blocked = {}  -- the scripts that are not allowed, by name
+
 local function row(ui, job)
   if edit and edit.id == job.id then return editor(ui) end
   local ahead = (job.next or "") ~= ""
@@ -490,6 +492,7 @@ local function row(ui, job)
       else when = when .. ". Next " .. spoken(job.next) end
       ui:text(when, { small = true, tone = "muted" })
       if job.kind == "do" and not app.on("chat") then ui:text("Waits until LLM and Chat are on.", { small = true, tone = "danger" }) end
+      if job.module == SCRIPTS and ahead and blocked[job.text] then ui:text("Waits: allow " .. job.text .. " under Scripts.", { small = true, tone = "danger" }) end
       if job.last then ui:text(big(spoken(job.last)) .. ": " .. (job.report or "reminded."), { small = true, tone = "muted" }) end
     end)
   end, function()
@@ -571,6 +574,8 @@ local function script_part(ui)
 end
 
 local function page(ui)
+  blocked = {}
+  for _, it in ipairs(scripts and scripts.list() or {}) do blocked[it.name] = not it.allowed or nil end
   local ahead, over = sorted()
   local function list(some)
     local first = true
@@ -669,8 +674,25 @@ end
 local KIND = { about = "remind: only for a text that is complete already and is said to them word for word, such as 'Take the washing in'. do: for everything you must find out, look up, sum up, write or decide at that time, such as telling them what is on a list. You are given the text then and carry it out. run: starts a script that is saved already, without you.", enum = { "remind", "do", "run" } }
 local TEXT = "For remind, what is said to them. For do, what you must do then, complete in itself: you will be given nothing else. For run, only the script's name, exactly as listed."
 -- What they are asked before a job that acts by itself is made; reminders are not asked about.
+local FREELY = "It may then run without asking."
+-- The text of a script that waits to be allowed, if it does.
+local function waiting(name)
+  for _, it in ipairs(scripts and scripts.list() or {}) do
+    if it.name == name and not it.allowed then return select(2, scripts.read(name)) end
+  end
+end
+-- They were shown it whole and said yes: that allows the script too, exactly as it was shown.
+local function allow_seen(name, seen)
+  local text = waiting(name)
+  if not text then return end
+  local tail = FREELY .. "\n\n" .. text
+  if not seen or seen:sub(-#tail) ~= tail then error(name .. " is new or has changed. They must first allow it in the Schedule tab, under Scripts.", 0) end
+  scripts.allow(name, text)
+end
 local function leave(job, plan)
   if job.kind == "remind" or job.kind == "do" and not app.asks() then return nil end
+  local text = job.kind == "run" and job.module == SCRIPTS and waiting(job.text)
+  if text then return ("Schedule %s with the script %s, %s\nThe script is new or has changed, so here it is. %s\n\n%s"):format(job.title, job.text, describe(plan):lower(), FREELY, text) end
   local act = job.kind == "run" and "It runs then without asking." or "It may act then without asking."
   return ("Schedule %s, %s\n%s\n%s"):format(job.title, describe(plan):lower(), job.text, act)
 end
@@ -705,7 +727,7 @@ return {
     local text = #lines > 0 and table.concat(lines, "\n") or "(none)"
     local all = {}
     for _, it in ipairs(scripts and scripts.list() or {}) do
-      all[#all + 1] = it.name .. (it.about ~= "" and ": " .. it.about or "") .. (it.allowed and "" or " (does not run until they allow it on this page)") .. (outcomes[it.name] and " | last run: " .. cut(outcomes[it.name], 200):gsub("%s+", " ") or "")
+      all[#all + 1] = it.name .. (it.about ~= "" and ": " .. it.about or "") .. (it.allowed and "" or " (not allowed yet: they are shown it and asked when you make a job for it or start it)") .. (outcomes[it.name] and " | last run: " .. cut(outcomes[it.name], 200):gsub("%s+", " ") or "")
     end
     return #all > 0 and text .. "\nScripts:\n" .. table.concat(all, "\n") or text
   end,
@@ -714,11 +736,13 @@ return {
       args = when_args({ title = "Short name.", kind = KIND, text = TEXT }), need = { "title", "kind", "text", "repeat" },
       leave = function(args, asked)
         check(args, asked)
-        if kind_of(args.kind) == "run" then ready(args.text) end
-        return leave({ kind = args.kind, title = text_of(args.title, "The name"), text = text_of(args.text, "What to do") }, plan_of(args))
+        local it = kind_of(args.kind) == "run" and ready(args.text) or {}
+        return leave({ kind = args.kind, title = text_of(args.title, "The name"), text = it.name or text_of(args.text, "What to do"), module = it.module }, plan_of(args))
       end,
-      run = function(args, asked)
+      run = function(args, asked, seen)
         check(args, asked)
+        local it = args.kind == "run" and ready(args.text)
+        if it and it.module == SCRIPTS then allow_seen(it.name, seen) end
         local job = add(args, "assistant")
         return ("ok, job %d: %s, first at %s"):format(job.id, describe(job.plan), job.next), ("Scheduled: %s, %s"):format(job.title, job.plan["repeat"] == "once" and spoken(job.next) or big(describe(job.plan)))
       end },
@@ -729,12 +753,14 @@ return {
         check(args, asked)
         if not args.kind and not args.text then return nil end
         local kind, text = kind_of(args.kind or job.kind), text_of(args.text or job.text, "What to do")
-        if kind == "run" then text = ready(text).name end
-        return leave({ kind = kind, title = args.title or job.title, text = text }, job.plan)
+        local it = kind == "run" and ready(text) or {}
+        return leave({ kind = kind, title = args.title or job.title, text = it.name or text, module = it.module }, job.plan)
       end,
-      run = function(args, asked)
+      run = function(args, asked, seen)
         local job = named(args)
         check(args, asked)
+        local it = (args.kind or args.text) and (args.kind or job.kind) == "run" and ready(args.text or job.text)
+        if it and it.module == SCRIPTS then allow_seen(it.name, seen) end
         args.id, args.current_title = nil, nil
         if next(args) == nil then error("nothing to change", 0) end
         job = set(job.id, args)
@@ -749,18 +775,21 @@ return {
       args = { name = "A short file name in small letters, such as backup-photos or report.py.", about = "What it does, in one line.", script = "The whole script. Unless its name ends in .py or its first line names another program, it is bash (on Windows PowerShell)." }, need = { "name", "about", "script" },
       leave = function(args)
         local name, text = lent().draft(args.name or "", args.about or "", args.script or "")
-        return "Save the script " .. name .. "?\nIt may then run without asking.\n\n" .. text
+        return "Save the script " .. name .. "?\n" .. FREELY .. "\n\n" .. text
       end,
       run = function(args)
         local name, change = lent().save(args.name or "", args.about or "", args.script or "")
         return "ok: " .. name .. " is saved. It has not run yet. For set times, make a job of kind run with the text " .. name .. ".", "Script saved: " .. name, change
       end },
     { name = "script_run", about = "Run a saved script now.", args = { name = SCRIPT }, need = { "name" },
-      run = function(args)
+      leave = function(args)
         local name = lent().read(args.name or "")
-        for _, it in ipairs(scripts.list()) do
-          if it.name == name and not it.allowed then error(name .. " is new or has changed. They must first allow it in the Schedule tab, under Scripts.", 0) end
-        end
+        local text = waiting(name)
+        return text and "Start the script " .. name .. "?\nIt is new or has changed, so here it is. " .. FREELY .. "\n\n" .. text or nil
+      end,
+      run = function(args, _, seen)
+        local name = lent().read(args.name or "")
+        allow_seen(name, seen)
         asked_for[#asked_for + 1] = name
         return "ok: " .. name .. " starts now. The app itself tells them what it prints, so say only that it runs", "Started: " .. name
       end },

@@ -30,7 +30,8 @@ It runs once when the module is turned on or the app starts, and returns a table
   `run(args, asked)`, where `asked` is what the user wrote, returns short plain text for the assistant and, if it
   changed something, a second text for the user, such as `"Added: milk"`. A type may have an `enum`. Optional.
   With a function `leave(args, asked)` as well, the user is asked first. It returns the text for that, or nil if there is nothing to
-  ask. The first line is the heading and is also said aloud: begin with a verb and name the thing, such as `Send the letter to Ann`. Its errors go to the assistant, before anyone is asked.
+  ask. The first line is the heading and is also said aloud: begin with a verb and name the thing, such as `Send the letter to Ann`. `run` then gets that text as a third value
+  once they have said yes, so that it can check that it does only what they saw. Its errors go to the assistant, before anyone is asked.
 - `undo(what)`: takes back what a tool did. When `run` returns a third value, the user gets an Undo button beside the second one, and
   that value comes back here. It is kept with the chat, so make it plain data, and check that it still fits. Optional.
 - `due(free)`: called every few seconds, for what should happen at a set time. Return nil, or `{id, title, say = text}` to have it said
