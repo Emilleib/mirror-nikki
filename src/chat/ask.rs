@@ -178,7 +178,7 @@ pub fn site(url: &str) -> &str {
     if host.is_empty() { "a web page" } else { host.strip_prefix("www.").unwrap_or(host) }
 }
 
-fn cut(text: &str, most: usize) -> String {
+pub fn cut(text: &str, most: usize) -> String {
     if text.chars().count() <= most {
         return text.into();
     }
@@ -202,7 +202,7 @@ fn said(word: &str) -> String {
 }
 
 /// One of these, never the same twice in a row.
-fn vary<'a>(ways: &[&'a str]) -> &'a str {
+pub fn vary<'a>(ways: &[&'a str]) -> &'a str {
     static TURN: AtomicUsize = AtomicUsize::new(0);
     ways[TURN.fetch_add(1, Relaxed) % ways.len()]
 }

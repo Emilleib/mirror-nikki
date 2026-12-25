@@ -12,6 +12,7 @@ In `src/`, which the names below leave out:
 - `chat/`: the conversation, services and Claude Code
 - `modules/`: modules in Lua, and those that are programs. The modules that come along are in the `modules/` folder beside `src/`
 - `sound/`: voice and microphone, with a file for each system
+- `notices/`: notifications of other apps, on Linux
 - `system/`: what else systems have in ways of their own, and where on the screen things stand
 
 In more detail:
@@ -71,6 +72,11 @@ In more detail:
   the module understands it.
 - A module of the user's own is off again after any change to its files, until the user turns it on.
 - Heavy or shared work (HTTP, sound, timers, secrets) is Rust, offered to Lua as functions of `app`.
+
+- Notifications (`notices/`): what other apps announce is judged by plain rules, by app and words, and never reaches a model, a chat or a file.
+  Linux: a monitor on D-Bus, for `org.freedesktop.Notifications` and `org.gtk.Notifications`. Not on macOS, on purpose: it has no way for
+  it, and what would do (the Accessibility permission, or Full Disk Access) also opens every window and key, or nearly every file. Not on
+  Windows, which hands them only to apps from an installer of its own kind.
 
 ## Building for the Mac
 

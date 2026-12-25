@@ -12,6 +12,7 @@ you turn on what you want:
 - **LLM** and **Chat**: any service that speaks OpenAI's API, one on your own computer too, or Claude Code
 - **History**: several chats, kept and listed
 - **Voice** and **Listening**: with a service of your choice
+- **Notifications**: calls out what the apps you choose announce, by plain rules and without a model (Linux)
 - **your own modules**: a few lines of Lua, or any MCP server
 
 With nothing on, there is only the figure. That is fine too.

@@ -566,6 +566,19 @@ impl Talk {
         self.say(vec![ask::reminder(text)]);
     }
 
+    /// Whether nothing is being said or heard.
+    pub fn quiet(&self) -> bool {
+        self.listening.is_none() && self.speaker.as_ref().is_none_or(|s| !s.busy())
+    }
+
+    /// Something in passing: aloud, and beside the figure unless there is news of another kind.
+    pub fn call_out(&mut self, tab: &str, note: &str, said: String) {
+        if self.unheard.as_ref().is_none_or(|u| u.0 == tab) {
+            self.tell_news(tab, note);
+        }
+        self.say(vec![said]);
+    }
+
     /// Says how something went that a program did at its time.
     pub fn say_news(&mut self, title: &str, went: Result<&str, &str>) {
         self.say(vec![ask::ended(title, went)]);
