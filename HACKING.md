@@ -13,6 +13,7 @@ In `src/`, which the names below leave out:
 - `modules/`: modules in Lua, and those that are programs. The modules that come along are in the `modules/` folder beside `src/`
 - `sound/`: voice and microphone, with a file for each system
 - `notices/`: notifications of other apps, on Linux
+- `wake/`: the wake word
 - `system/`: what else systems have in ways of their own, and where on the screen things stand
 
 In more detail:
@@ -45,6 +46,18 @@ In more detail:
 - `sound/mod.rs` speaks PulseAudio's protocol itself (PipeWire understands it), so no system library is needed. Services must answer in
   wav: there is no mp3 decoder. Listening ends after 1.6 s of silence, or when the microphone is pressed again.
 - `SOUND=1 cargo test --profile quick --test sound` needs a sound system whose default source is the monitor of its default sink.
+- The microphone's shortcut (`system/shortcut.rs`, part of Listening, Ctrl+Alt+M until another is chosen) is registered by the app on macOS (Carbon, the one way that needs no
+  permission) and Windows. On Linux a Wayland desktop keeps such keys to itself, so its own settings run `mirror-nikki --talk`, which
+  tells the running app by an X message.
+- The wake word (`wake/`) is any phrase, said three times. `wake/ear.rs` runs Google's speech_embedding by itself, no library: 96 numbers
+  every 80 ms, computed from the new sound alone, under 1 % of a core. They are evened out by the statistics of other sound and aligned
+  with the three takes. The limit is set for each phrase by how far ordinary speech is from it. `assets/wake/wake.bin` holds the network,
+  the statistics and that speech, as numbers; `assets/wake/LICENSE` says where they are from. Do not add openWakeWord's own wake words or
+  its feature sets: they are not for commercial use.
+- Only numbers of the three takes are kept (`kept/wake.json`), never sound. The microphone is closed while a reply is made or said and when
+  the part is off. Once the phrase is heard, the open microphone goes over to `record()` with the last half second, so that a question
+  said in one go with the phrase arrives whole.
+- `WAKE_CHECK`, `WAKE_SOUNDS` and `SOUND` turn on the longer tests of it, see `tests/wake.rs`.
 - Whatever a tool keeps gets a line in the chat, also if the module does not say so or fails afterwards. The model's word is not
   taken for it.
 - `LIVE=MODEL cargo test --profile quick --test talk live -- --nocapture` talks with a real model of Ollama.

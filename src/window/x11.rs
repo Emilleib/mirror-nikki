@@ -5,6 +5,7 @@ use kbvm::xkb::compose::{ComposeTable, FeedResult, State};
 use kbvm::xkb::{Context, x11::KbvmX11Ext};
 use kbvm::{GroupIndex, Keycode, Keysym, ModifierMask, lookup::LookupTable};
 use mirror_nikki::Error;
+use mirror_nikki::system::shortcut::Shortcut;
 use mirror_nikki::system::place::{Area, overlap};
 use mirror_nikki::chat::service::Wake;
 use rustix::event::{PollFd, PollFlags, poll};
@@ -29,7 +30,8 @@ x11rb::atom_manager! {
         WM_PROTOCOLS, WM_DELETE_WINDOW, UTF8_STRING, CARDINAL,
         _NET_WM_NAME, _NET_WM_PID, _NET_WORKAREA, _NET_WM_STATE, _NET_WM_STATE_ABOVE, _NET_WM_STATE_STICKY,
         _NET_WM_STATE_SKIP_TASKBAR, _NET_WM_STATE_SKIP_PAGER, _NET_WM_WINDOW_TYPE, _NET_WM_WINDOW_TYPE_UTILITY,
-        _NET_ACTIVE_WINDOW, _MOTIF_WM_HINTS, CLIPBOARD, TARGETS, MIRROR_NIKKI_HERE, MIRROR_NIKKI_PASTE,
+        _NET_ACTIVE_WINDOW, _MOTIF_WM_HINTS, CLIPBOARD, TARGETS, MIRROR_NIKKI_HERE,
+        MIRROR_NIKKI_TALK, MIRROR_NIKKI_PASTE,
     }
 }
 
@@ -217,7 +219,24 @@ pub fn quit() -> Result<(), Error> {
     Ok(())
 }
 
+/// Presses the microphone of the one that is there.
+pub fn talk() -> Result<(), Error> {
+    let (x, _) = connect()?;
+    let atoms = Atoms::new(&x)?.reply()?;
+    let there = x.get_selection_owner(atoms.MIRROR_NIKKI_HERE)?.reply()?.owner;
+    if there == x11rb::NONE {
+        return Err("it is not running".into());
+    }
+    x.send_event(false, there, EventMask::NO_EVENT, ClientMessageEvent::new(32, there, atoms.MIRROR_NIKKI_TALK, [0u32; 5]))?.check()?;
+    Ok(())
+}
+
 impl Screen {
+    /// The desktop has these keys here, and runs talk().
+    pub fn shortcut(&mut self, _: Option<Shortcut>) -> Result<(), Error> {
+        Ok(())
+    }
+
     pub fn open() -> Result<Self, Error> {
         let (x, number) = connect()?;
         let screen = &x.setup().roots[number];
@@ -472,6 +491,7 @@ impl Screen {
             Event::RandrScreenChangeNotify(_) => self.told.push_back(Told::Screens),
             Event::PropertyNotify(e) if e.window == self.root && e.atom == self.atoms._NET_WORKAREA => self.told.push_back(Told::Screens),
             Event::ClientMessage(e) if e.type_ == self.atoms.WM_PROTOCOLS && e.data.as_data32()[0] == self.atoms.WM_DELETE_WINDOW => self.told.extend(self.who(e.window).map(Told::Close)),
+            Event::ClientMessage(e) if e.type_ == self.atoms.MIRROR_NIKKI_TALK => self.told.push_back(Told::Talk),
             Event::SelectionClear(e) if e.selection == self.atoms.MIRROR_NIKKI_HERE => self.told.push_back(Told::Close(Who::Figure)),
             Event::Error(err) => return Err(format!("the display refused something: {err:?}").into()),
             _ => {}

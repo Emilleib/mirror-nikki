@@ -5,7 +5,8 @@ use crate::chat::mind::{Mind, Session};
 use crate::Error;
 use crate::modules::{Store, now};
 use crate::chat::service::{Service, Wake, base_url, origin};
-use crate::sound::{Speaker, record, wav};
+use crate::sound::{Open, Speaker, record, wav};
+use crate::system::shortcut::{self, Shortcut};
 use crate::modules::has;
 use crate::panel::theme::{Look, color};
 use crate::modules::tick;
@@ -18,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
 
 const NAME: &str = "Nikki";
 const CHARACTER: &str = "You live on the other side of the screen, as a reflection lives in a mirror, and you keep a diary with a little mirror on its cover: your name means diary. You are bright, curious and a little playful, and you notice small things. You care about them and their work. You are warm, never servile, and brief when the work is small. You mention the mirror or the diary only now and then, and you never claim to have written something down that you did not save.";
@@ -43,6 +45,7 @@ struct Choice {
     character: String,
     ears: Part,
     voice: Part,
+    shortcut: String, // for the microphone, in every app; empty: removed
     #[serde(skip_serializing_if = "Option::is_none")]
     claude: Option<Mind>, // Claude Code answers, and not the service
 }
@@ -78,7 +81,7 @@ struct Listening {
 
 impl Default for Choice {
     fn default() -> Self {
-        Choice { url: String::new(), model: String::new(), name: NAME.into(), character: CHARACTER.into(), ears: Part::default(), voice: Part::default(), claude: None }
+        Choice { url: String::new(), model: String::new(), name: NAME.into(), character: CHARACTER.into(), ears: Part::default(), voice: Part::default(), shortcut: shortcut::USUAL.kept(), claude: None }
     }
 }
 
@@ -152,6 +155,9 @@ pub struct Talk {
     asks: BTreeMap<String, Ask>,
     listening: Option<Listening>,
     note: Option<String>, // why nothing came of the microphone or the voice
+    noted: Option<Instant>,
+    pressing: bool, // the next keys become the shortcut
+    pub unfit: Option<String>, // why the shortcut does not work
     speaker: Option<Speaker>,
     on: (bool, bool), // whether Listening and Voice are
     pub muted: bool,
@@ -211,7 +217,7 @@ impl Talk {
         let choice: Choice = read(&folder.join("llm.json"), &mut trouble);
         let chats = read(&folder.join("chats.json"), &mut trouble);
         let keys = KEYS.map(|k| std::fs::read_to_string(folder.join(k)).unwrap_or_default());
-        Talk { looking: String::new(), model_words: String::new(), folder: folder.into(), wake, form: choice.clone(), choice, keys, new_keys: Default::default(), last: Mind::default(), models: Vec::new(), job: None, result: None, finding: false, chats, draft: String::new(), turn: None, ends: Vec::new(), wished: 0, errand: None, errands: Vec::new(), unheard: None, undoing: Vec::new(), asks: BTreeMap::new(), listening: None, note: None, speaker: None, on: (false, false), muted: false, sure: None, trouble, to: None }
+        Talk { looking: String::new(), model_words: String::new(), folder: folder.into(), wake, form: choice.clone(), choice, keys, new_keys: Default::default(), last: Mind::default(), models: Vec::new(), job: None, result: None, finding: false, chats, draft: String::new(), turn: None, ends: Vec::new(), wished: 0, errand: None, errands: Vec::new(), unheard: None, undoing: Vec::new(), asks: BTreeMap::new(), listening: None, note: None, noted: None, pressing: false, unfit: None, speaker: None, on: (false, false), muted: false, sure: None, trouble, to: None }
     }
 
     pub fn ready(&self) -> bool {
@@ -269,15 +275,83 @@ impl Talk {
         }
     }
 
+    /// Whether what the microphone's button says should stand there without the pointer: it may have been begun from the keyboard.
+    pub fn ear_shows(&self) -> bool {
+        self.listening.is_some() || self.note.is_some() && self.noted.is_some_and(|n| n.elapsed() < Duration::from_secs(6))
+    }
+
+    /// The keys for the microphone, while they are not being chosen anew.
+    pub fn shortcut(&self) -> Option<Shortcut> {
+        if self.pressing || !self.on.0 { None } else { Shortcut::read(&self.choice.shortcut) }
+    }
+
+    fn set_shortcut(&mut self, keys: String) {
+        (self.pressing, self.unfit) = (false, None);
+        self.choice.shortcut = keys;
+        let kept = serde_json::to_value(&self.choice).map_err(Error::from).and_then(|v| Store::File(self.folder.join("llm.json")).write(&v));
+        self.trouble = kept.err().map(|e| format!("The shortcut could not be kept: {e}"));
+    }
+
+    fn shortcut_field(&mut self, ui: &mut Ui, look: Look) {
+        let small = |text: &str, tone: [f32; 3]| Label::new(RichText::new(text).small().color(color(tone))).wrap();
+        if !shortcut::OWN {
+            let command = format!("\"{}\" --talk", std::env::current_exe().unwrap_or("mirror-nikki".into()).display());
+            ui.add(small(&format!("For a shortcut that works everywhere, add one in the keyboard settings of your desktop, such as {}, with this command:", shortcut::USUAL), look.muted));
+            ui.horizontal(|ui| {
+                if ui.button("Copy").clicked() {
+                    ui.ctx().copy_text(command.clone());
+                }
+                ui.add(Label::new(RichText::new(command).small().color(color(look.text))).truncate());
+            });
+            return;
+        }
+        if self.pressing {
+            let keys = ui.input(|i| i.events.iter().find_map(|e| if let egui::Event::Key { key, pressed: true, modifiers, .. } = e { Some((*key, *modifiers)) } else { None }));
+            match keys {
+                Some((Key::Escape, _)) => (self.pressing, self.unfit) = (false, None),
+                Some((key, mods)) => match Shortcut::pressed(key, mods) {
+                    Ok(keys) => self.set_shortcut(keys.kept()),
+                    Err(why) => self.unfit = Some(why),
+                },
+                None => {}
+            }
+        }
+        field(ui, "Shortcut", &mut |ui| {
+            let now = Shortcut::read(&self.choice.shortcut);
+            let says = if self.pressing { "Press the keys…".into() } else { now.map_or("Choose…".into(), |s| s.to_string()) };
+            let button = ui.button(says);
+            if button.clicked() {
+                (self.pressing, self.unfit) = (!self.pressing, None);
+            }
+            if self.pressing {
+                button.surrender_focus(); // the space bar is for the shortcut
+            } else if now.is_some() && ui.button("Remove").clicked() {
+                self.set_shortcut(String::new());
+            }
+        });
+        let about = match &self.unfit {
+            Some(why) => ui.add(small(why, look.danger)),
+            None => ui.add(small("Works in every app, like the microphone's button.", look.muted)),
+        };
+        if self.pressing {
+            about.scroll_to_me(None); // it is the last thing there, so what is wrong would be out of sight
+        }
+    }
+
     /// The microphone's button: begins, or ends what was begun. She falls silent to listen.
     pub fn mic(&mut self) {
+        self.listen(None);
+    }
+
+    /// `open`: the microphone, if the wake word opened it.
+    pub fn listen(&mut self, open: Option<Open>) {
         if let Some(l) = &self.listening {
             l.end.store(true, Ordering::Relaxed);
             return;
         }
         self.note = None;
         if !self.ready() {
-            self.note = Some("Set up the LLM first".into());
+            (self.note, self.noted) = (Some("Set up the LLM first".into()), Some(Instant::now()));
             return;
         }
         self.stop();
@@ -285,7 +359,7 @@ impl Talk {
         let (tell, news) = channel();
         let (service, wake, over) = (self.part(EARS), self.wake.clone(), end.clone());
         std::thread::spawn(move || {
-            let ear = match record(&over) {
+            let ear = match record(open, &over) {
                 Err(err) => Ear::Failed(err.to_string()),
                 Ok(None) => Ear::Nothing,
                 Ok(Some(sound)) => {
@@ -364,8 +438,9 @@ impl Talk {
                     match end {
                         Ok(Ear::Said(text)) => self.tell(text, modules),
                         Ok(Ear::Failed(err)) => self.note = Some(err),
-                        _ => self.note = Some("I heard nothing. Press to try again".into()),
+                        _ => self.note = Some("I heard nothing".into()),
                     }
+                    self.noted = Some(Instant::now());
                 }
             }
         }
@@ -569,6 +644,15 @@ impl Talk {
     /// Whether nothing is being said or heard.
     pub fn quiet(&self) -> bool {
         self.listening.is_none() && self.speaker.as_ref().is_none_or(|s| !s.busy())
+    }
+
+    /// Whether the wake word may be listened for: not while a reply is made or said.
+    pub fn rests(&self) -> bool {
+        self.ready() && self.turn.is_none() && self.quiet()
+    }
+
+    pub fn name(&self) -> &str {
+        &self.choice.name
     }
 
     /// Something in passing: aloud, and beside the figure unless there is news of another kind.
@@ -953,6 +1037,8 @@ impl Talk {
                 field(ui, "Model", &mut |ui| drop(ui.add(edit(look, &mut its.model, if which == VOICE { "such as tts-1" } else { "such as whisper-1" }))));
                 if which == VOICE {
                     field(ui, "Voice", &mut |ui| drop(ui.add(edit(look, &mut its.voice, "such as alloy"))));
+                } else {
+                    self.shortcut_field(ui, look);
                 }
             });
         }
@@ -1067,7 +1153,7 @@ impl Talk {
             return Err("Choose a model.".into());
         }
         let or = |text: &str, usual: &str| if text.trim().is_empty() { usual.to_string() } else { text.trim().to_string() };
-        let mut choice = Choice { url: service.url, model: service.model, name: or(&self.form.name, NAME).split_whitespace().collect::<Vec<_>>().join(" "), character: or(&self.form.character, CHARACTER), ears: self.choice.ears.clone(), voice: self.choice.voice.clone(), claude };
+        let mut choice = Choice { url: service.url, model: service.model, name: or(&self.form.name, NAME).split_whitespace().collect::<Vec<_>>().join(" "), character: or(&self.form.character, CHARACTER), ears: self.choice.ears.clone(), voice: self.choice.voice.clone(), shortcut: self.choice.shortcut.clone(), claude };
         let mut keys = [service.key, self.keys[EARS].clone(), self.keys[VOICE].clone()];
         for (which, on, title) in [(VOICE, self.on.1, "Voice"), (EARS, self.on.0, "Listening")] {
             if !on {

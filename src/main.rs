@@ -7,6 +7,7 @@ use mirror_nikki::modules::{Card, Module, Store};
 
 const HELP: &str = "mirror-nikki [FIGURE.iki] [--cut SHARE] [--fps N]    show the figure, or the one in that file
 mirror-nikki --quit                                  send away the one that is there
+mirror-nikki --talk                                  as if the microphone's button were pressed (Linux)
 mirror-nikki --new NAME                              begin a module of your own
 mirror-nikki --check FOLDER [TOOL [ARGUMENTS]]       try a module out, without what it has kept
 
@@ -19,10 +20,11 @@ pub struct Wishes {
     pub cut: f64,
     pub fps: f64,
     pub quit: bool,
+    pub talk: bool,
 }
 
 fn wishes() -> Result<Option<Wishes>, Error> {
-    let mut wishes = Wishes { figure: None, cut: 0.0, fps: 60.0, quit: false };
+    let mut wishes = Wishes { figure: None, cut: 0.0, fps: 60.0, quit: false, talk: false };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut number = |lo: f64, hi: f64| -> Result<f64, Error> {
@@ -32,6 +34,7 @@ fn wishes() -> Result<Option<Wishes>, Error> {
         match arg.as_str() {
             "-h" | "--help" => return Ok(None),
             "--quit" => wishes.quit = true,
+            "--talk" => wishes.talk = true,
             "--cut" => wishes.cut = number(0.0, 0.8)?,
             "--fps" => wishes.fps = number(1.0, 240.0)?,
             a if a.starts_with('-') => return Err(format!("there is no {a}; see --help").into()),

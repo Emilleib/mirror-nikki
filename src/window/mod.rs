@@ -51,6 +51,7 @@ pub enum Told {
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // there windows keep what was drawn
     Redraw(Who),
     Screens,
+    Talk, // the shortcut for the microphone
     Close(Who),
 }
 
@@ -59,7 +60,7 @@ impl Told {
     fn for_panel(&self) -> bool {
         match self {
             Told::Move(who, ..) | Told::Leave(who) | Told::Redraw(who) | Told::Button { who, .. } => *who == Who::Panel,
-            Told::Screens | Told::Close(_) => false,
+            Told::Screens | Told::Talk | Told::Close(_) => false,
             _ => true,
         }
     }
@@ -89,6 +90,7 @@ struct Window {
     desk: Desk,
     open: bool, // whether the panel is there
     named: Option<Named>,
+    ear: Option<String>, // what the microphone's button says without the pointer there
 }
 
 pub fn folder() -> PathBuf {
@@ -98,6 +100,9 @@ pub fn folder() -> PathBuf {
 pub fn show(wishes: &Wishes) -> Result<(), Error> {
     if wishes.quit {
         return crate::window::os::quit();
+    }
+    if wishes.talk {
+        return crate::window::os::talk();
     }
     let mut screen = Screen::open()?;
     let areas = screen.areas()?;
@@ -114,11 +119,12 @@ pub fn show(wishes: &Wishes) -> Result<(), Error> {
     let mut stamp = desk.dress.looks.stamp;
     let at = place(spot.as_ref(), figure.aspect(), area, screen.tall(area) * SHARE);
     screen.show(Who::Figure, at, density)?;
-    let mut window = Window { screen, at, density, areas, spot, file, hover: false, pointer: (-1, -1), top: true, drag: None, stale: true, desk, open: false, named: None };
+    let mut window = Window { screen, at, density, areas, spot, file, hover: false, pointer: (-1, -1), top: true, drag: None, stale: true, desk, open: false, named: None, ear: None };
     let mut panel: Option<Panel> = None;
     let start = Instant::now();
     let pause = Duration::from_secs_f64(1.0 / wishes.fps);
     let mut next = start;
+    let mut keys = None; // the shortcut as it is registered
     let mut rested = true; // she was not drawn at the last look
     loop {
         while let Some(told) = window.screen.next()? {
@@ -134,15 +140,7 @@ pub fn show(wishes: &Wishes) -> Result<(), Error> {
                     window.open = !(window.open && window.desk.tab() == tab);
                     window.stale = true;
                     if window.open {
-                        window.desk.go(&tab);
-                        match &mut panel {
-                            Some(panel) => panel.again(),
-                            None => {
-                                window.desk.search();
-                                let (at, area) = (window.at, window.area());
-                                panel = Some(Panel::open(&mut window.screen, at, area)?);
-                            }
-                        }
+                        turn_to(&mut window, &mut panel, &tab)?;
                     }
                 }
                 Heard::Nothing => {}
@@ -163,12 +161,23 @@ pub fn show(wishes: &Wishes) -> Result<(), Error> {
                 panel.follow(&mut window.screen, at, area)?;
             }
         }
+        let shortcut = window.desk.talk.shortcut();
+        if keys != shortcut {
+            window.desk.talk.unfit = window.screen.shortcut(shortcut).err().map(|e| e.to_string());
+            keys = shortcut;
+        }
+        let ear = window.desk.talk.ear_shows().then(|| window.desk.talk.ear());
+        window.stale |= ear != std::mem::replace(&mut window.ear, ear.clone());
         let asked = (window.desk.talk.asks(), window.desk.talk.unheard.clone());
         if window.desk.work() {
             window.stale |= window.hover || asked != (window.desk.talk.asks(), window.desk.talk.unheard.clone());
             if let Some(panel) = &mut panel {
                 panel.again();
             }
+        }
+        if window.desk.just_woken() && !window.desk.talk.audible() && !window.open {
+            (window.open, window.stale) = (true, true);
+            turn_to(&mut window, &mut panel, "chat")?; // where the answer will be
         }
         if let Some(panel) = &mut panel && window.open {
             let before = (window.desk.tabs().count(), window.desk.look().panel);
@@ -208,6 +217,20 @@ pub fn show(wishes: &Wishes) -> Result<(), Error> {
         let wait = panel.as_ref().and_then(|p| p.wait(&window.screen)).map_or(wait, |w| w.min(wait));
         window.screen.wait(wait)?;
     }
+}
+
+/// Shows a tab, in the panel that is there or a new one.
+fn turn_to(window: &mut Window, panel: &mut Option<Panel>, tab: &str) -> Result<(), Error> {
+    window.desk.go(tab);
+    match panel {
+        Some(panel) => panel.again(),
+        None => {
+            window.desk.search();
+            let (at, area) = (window.at, window.area());
+            *panel = Some(Panel::open(&mut window.screen, at, area)?);
+        }
+    }
+    Ok(())
 }
 
 fn read(desk: &Desk, area: Area, density: f64) -> Result<Shown, Error> {
@@ -287,6 +310,13 @@ impl Window {
         mic.chain(mute).chain(tabs).chain([Button::Pin, Button::Close]).collect()
     }
 
+    /// Presses the microphone. Whether the chat should open, as the answer will be there.
+    fn mic(&mut self) -> bool {
+        self.desk.talk.mic();
+        self.stale = true;
+        !self.desk.talk.audible() && !self.open
+    }
+
     fn button_at(&self, (x, y): (i32, i32)) -> Option<usize> {
         let (size, left) = self.buttons();
         let row = (y - 4).div_euclid(size + 4);
@@ -322,10 +352,8 @@ impl Window {
                 match self.button_at(self.pointer).map(|at| self.row().swap_remove(at)) {
                     Some(Button::Tab(tab)) => return Ok(Heard::Tab(Some(tab))),
                     Some(Button::Mic) => {
-                        self.desk.talk.mic();
-                        self.stale = true;
-                        if !self.desk.talk.audible() && !self.open {
-                            return Ok(Heard::Tab(Some("chat".into()))); // where the answer will be
+                        if self.mic() {
+                            return Ok(Heard::Tab(Some("chat".into())));
                         }
                     }
                     Some(Button::Mute) => {
@@ -354,6 +382,9 @@ impl Window {
                 }
             }
             Told::Screens => return Ok(Heard::Screens),
+            Told::Talk => if self.desk.has_ears() && self.mic() {
+                return Ok(Heard::Tab(Some("chat".into())));
+            },
             Told::Close(Who::Figure) => return Ok(Heard::Close),
             Told::Close(Who::Panel) => self.open = false,
             _ => {}
@@ -371,7 +402,7 @@ impl Window {
     fn draw(&mut self, figure: &mut Shown) -> Result<(), Error> {
         let (pixels, w, h) = self.screen.canvas(Who::Figure);
         figure.show(w, h, pixels);
-        if (self.hover || (self.desk.talk.asks() || self.desk.talk.unheard.is_some()) && !self.open) && self.drag.as_ref().is_none_or(|d| !d.moved) {
+        if (self.hover || self.ear.is_some() || (self.desk.talk.asks() || self.desk.talk.unheard.is_some()) && !self.open) && self.drag.as_ref().is_none_or(|d| !d.moved) {
             let (size, left) = self.buttons();
             let px = |v: i32| (v as f64 * self.density).round() as i32;
             let under = if self.hover { self.button_at(self.pointer) } else { None };
@@ -381,7 +412,8 @@ impl Window {
                 let at = |tab: &str| self.row().iter().position(|b| *b == Button::Tab(tab.into()));
                 at(&u.0).or_else(|| at(MORE))
             });
-            let under = under.or(asks).or(unheard);
+            let ear = self.ear.is_some().then(|| self.row().iter().position(|b| *b == Button::Mic)).flatten();
+            let under = under.or(ear).or(asks).or(unheard);
             let look = self.desk.look();
             for (i, what) in self.row().iter().enumerate() {
                 let (icon, on) = match what {

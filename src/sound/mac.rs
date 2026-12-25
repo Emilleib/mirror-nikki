@@ -64,6 +64,9 @@ struct Line<T> {
     user: *mut T,
 }
 
+// SAFETY: a queue may be used from any thread, and what it was given goes along with it.
+unsafe impl<T: Send> Send for Line<T> {}
+
 impl<T> Drop for Line<T> {
     fn drop(&mut self) {
         // SAFETY: made in play() or record() and given up only here; after a disposal at once there are no more calls.

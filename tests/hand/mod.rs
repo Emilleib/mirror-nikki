@@ -63,9 +63,14 @@ impl Hand {
             if self.seen.iter().any(|s| s.0 == text && s.1.max.y < SIZE.1 as f32) {
                 break;
             }
-            let down = Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, if step < 40 { -60.0 } else { 60.0 }), phase: egui::TouchPhase::Move, modifiers: Modifiers::NONE };
-            self.give(vec![Event::PointerMoved(pos2(60.0, 300.0)), down]);
+            self.turn(if step < 40 { -60.0 } else { 60.0 });
         }
+    }
+
+    /// Turns the wheel: below 0 is down.
+    pub fn turn(&mut self, by: f32) {
+        let wheel = Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, by), phase: egui::TouchPhase::Move, modifiers: Modifiers::NONE };
+        self.give(vec![Event::PointerMoved(pos2(60.0, 300.0)), wheel]);
     }
 
     /// Opens or closes what there is to a module under More.

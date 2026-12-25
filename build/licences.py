@@ -29,7 +29,7 @@ for name, package in sorted(packages.items()):
         inside = file.relative_to(folder)
         if file.is_file() and FILES.match(file.name) and file.suffix not in (".rs", ".py", ".toml") and len(inside.parts) < 4:
             texts[file.read_text(errors="replace").strip()].append(name if len(inside.parts) == 1 else f"{name} ({inside})")
-for name, file in (("the figure's motion and drawing, ported from @ikijs/engine 0.16.0, and the rigging skill", "IKI-LICENSE"), ("JetBrains Mono", "FONT-LICENSE")):
+for name, file in (("the figure's motion and drawing, ported from @ikijs/engine 0.16.0, and the rigging skill", "IKI-LICENSE"), ("JetBrains Mono", "FONT-LICENSE"), ("the wake word's recognition", "wake/LICENSE")):
     texts[(HERE / "assets" / file).read_text().strip()].append(name)
 
 out = ["Mirror Nikki itself is under the MIT licence, see LICENSE. Built into its programs are the works below, each under its own licence.",

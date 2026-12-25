@@ -249,3 +249,37 @@ fn live() {
     println!("{}", std::fs::read_to_string(h.folder.join("kept/tasks.json")).unwrap_or_default());
     h.picture("live");
 }
+
+#[test]
+fn a_shortcut_for_the_microphone() {
+    let mut h = Hand::new("shortcut");
+    set(&mut h, "http://localhost:9/v1", &["llm", "chat", "listening"]);
+    h.click("LLM");
+    h.reach("such as whisper-1");
+    if cfg!(target_os = "linux") { // the desktop has it there
+        h.reach("Copy");
+        assert!(h.sees("--talk") && h.sees("such as Ctrl+Alt+M"), "{:?}", h.texts());
+        h.picture("shortcut");
+        return;
+    }
+    assert_eq!(h.desk.talk.shortcut().unwrap().kept(), "Ctrl+Alt+M"); // without choosing any
+    h.click("Ctrl+Alt+M");
+    let press = |h: &mut Hand, key, modifiers| h.give(vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
+    press(&mut h, Key::K, egui::Modifiers::CTRL);
+    (0..10).for_each(|_| h.give(vec![])); // it scrolls there
+    assert!(h.sees("together with a letter") && h.desk.talk.shortcut().is_none(), "{:?}", h.texts());
+    press(&mut h, Key::Space, egui::Modifiers { ctrl: true, alt: true, ..Default::default() });
+    assert_eq!(h.desk.talk.shortcut().unwrap().kept(), "Ctrl+Alt+Space");
+    h.picture("shortcut");
+    let kept = |h: &Hand| serde_json::from_slice::<Value>(&std::fs::read(h.folder.join("llm.json")).unwrap()).unwrap()["shortcut"].clone();
+    assert_eq!(kept(&h), "Ctrl+Alt+Space");
+    h.desk = Desk::new(&h.folder, Arc::new(|| ()));
+    h.give(vec![]);
+    assert!(h.desk.talk.shortcut().is_some());
+    h.reach("Remove");
+    h.click("Remove");
+    assert!(h.desk.talk.shortcut().is_none() && kept(&h) == "");
+    h.desk = Desk::new(&h.folder, Arc::new(|| ()));
+    h.give(vec![]);
+    assert!(h.desk.talk.shortcut().is_none(), "removed is removed");
+}

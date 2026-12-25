@@ -9,6 +9,7 @@ pub struct Heard {
     pub path: String,
     pub key: String,
     pub body: Value,
+    pub raw: Vec<u8>,
 }
 
 #[derive(Clone)]
@@ -40,7 +41,7 @@ pub fn pretend(answers: Vec<(u16, String)>) -> Pretend {
             }
             let mut asked = vec![0; long];
             read.read_exact(&mut asked).unwrap();
-            heard.lock().unwrap().push(Heard { path: first.split(' ').nth(1).unwrap().into(), key, body: serde_json::from_slice(&asked).unwrap_or_default() });
+            heard.lock().unwrap().push(Heard { path: first.split(' ').nth(1).unwrap().into(), key, body: serde_json::from_slice(&asked).unwrap_or_default(), raw: asked });
             let mut stream = stream;
             let _ = write!(stream, "HTTP/1.1 {status} x\r\nConnection: close\r\nLocation: http://127.0.0.1:1/\r\n\r\n");
             match body.strip_suffix('…') {

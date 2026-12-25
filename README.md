@@ -11,7 +11,8 @@ you turn on what you want:
 - **Schedule**: reminders, scripts and small jobs at set times
 - **LLM** and **Chat**: any service that speaks OpenAI's API, one on your own computer too, or Claude Code
 - **History**: several chats, kept and listed
-- **Voice** and **Listening**: with a service of your choice
+- **Voice** and **Listening**: with a service of your choice, and a keyboard shortcut for the microphone
+- **Wake word**: a phrase of your own, such as “Hey Nikki”, starts the microphone; it is recognised on your computer
 - **Notifications**: calls out what the apps you choose announce, by plain rules and without a model (Linux)
 - **your own modules**: a few lines of Lua, or any MCP server
 
@@ -20,7 +21,7 @@ With nothing on, there is only the figure. That is fine too.
 Nikki is only the default. Use your own pictures, or an [Iki](https://www.npmjs.com/package/@ikijs/engine) model, and choose the colours or have them matched. With
 Claude Code and Node.js, the app can also turn a single picture into a moving figure.
 
-It is one file of about 16 MB that needs no browser, no Node and no graphics driver, and takes about 12 MB of memory with only the figure.
+It is one file of about 18 MB that needs no browser, no Node and no graphics driver, and takes about 12 MB of memory with only the figure.
 
 ## Get it
 

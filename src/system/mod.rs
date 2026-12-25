@@ -2,6 +2,7 @@
 pub mod bound;
 pub mod desktops;
 pub mod place;
+pub mod shortcut;
 
 #[cfg(unix)]
 #[path = "unix.rs"]

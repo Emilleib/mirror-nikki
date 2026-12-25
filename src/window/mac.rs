@@ -4,6 +4,7 @@ use egui::{Modifiers, MouseWheelUnit, PointerButton, vec2};
 use mirror_nikki::system::desktops::{Desktops, view};
 use mirror_nikki::Error;
 use mirror_nikki::system::place::Area;
+use mirror_nikki::system::shortcut::Shortcut;
 use mirror_nikki::chat::service::Wake;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol, Sel};
@@ -14,6 +15,7 @@ use objc2_core_graphics::{CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CG
 use objc2_foundation::{NSArray, NSAttributedString, NSAttributedStringKey, NSDate, NSPoint, NSRange, NSRangePointer, NSRect, NSSize, NSString};
 use rustix::fs::{FlockOperation, flock};
 use std::cell::{Cell, RefCell};
+use std::ffi::c_void;
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{Seek, Write};
@@ -62,6 +64,34 @@ fn outlines() -> Option<(Vec<Area>, Vec<Area>)> {
 }
 
 static ENDED: AtomicBool = AtomicBool::new(false);
+static TALK: AtomicBool = AtomicBool::new(false);
+
+/// What Carbon, the one way to a shortcut that needs no permission, takes.
+#[repr(C)]
+struct Kind {
+    class: u32,
+    kind: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct KeyId {
+    signature: u32,
+    id: u32,
+}
+
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    fn GetEventDispatcherTarget() -> *mut c_void;
+    fn InstallEventHandler(target: *mut c_void, call: extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32, count: usize, kinds: *const Kind, user: *mut c_void, handler: *mut *mut c_void) -> i32;
+    fn RegisterEventHotKey(key: u32, mods: u32, id: KeyId, target: *mut c_void, options: u32, made: *mut *mut c_void) -> i32;
+    fn UnregisterEventHotKey(made: *mut c_void) -> i32;
+}
+
+extern "C" fn pressed(_: *mut c_void, _: *mut c_void, _: *mut c_void) -> i32 {
+    TALK.store(true, Relaxed);
+    0
+}
 
 type Queue = Rc<RefCell<VecDeque<Told>>>;
 
@@ -396,6 +426,8 @@ pub struct Screen {
     areas: (Instant, Vec<Area>), // when they were looked at, as nothing tells of all changes
     desktops: Desktops,
     begun: Instant,
+    key: Option<*mut c_void>, // the shortcut that is taken
+    hears: bool, // whether shortcuts are listened for
     _running: File,              // locked as long as the app is there
     _awake: Option<Retained<AnyObject>>,
 }
@@ -416,11 +448,43 @@ pub fn quit() -> Result<(), Error> {
     Ok(())
 }
 
+/// Only Linux needs this: here the app has the shortcut itself.
+pub fn talk() -> Result<(), Error> {
+    Err("choose a shortcut in the LLM tab, under Listening".into())
+}
+
 extern "C" fn ended(_: libc::c_int) {
     ENDED.store(true, Relaxed);
 }
 
 impl Screen {
+    /// Takes these keys in every app, and gives back the ones before.
+    pub fn shortcut(&mut self, keys: Option<Shortcut>) -> Result<(), Error> {
+        // SAFETY: as Apple's headers have it, on the first thread; the handler lives as long as the program, and the key until it is given back.
+        unsafe {
+            if let Some(before) = self.key.take() {
+                UnregisterEventHotKey(before);
+            }
+            let Some(keys) = keys else { return Ok(()) };
+            let target = GetEventDispatcherTarget();
+            if !self.hears {
+                let end = InstallEventHandler(target, pressed, 1, &Kind { class: u32::from_be_bytes(*b"keyb"), kind: 5 }, std::ptr::null_mut(), std::ptr::null_mut());
+                if end != 0 {
+                    return Err(format!("macOS does not give shortcuts to this app ({end}).").into());
+                }
+                self.hears = true;
+            }
+            let mods = [(keys.command, 0x100), (keys.shift, 0x200), (keys.alt, 0x800), (keys.ctrl, 0x1000)].into_iter().filter(|m| m.0).map(|m| m.1).sum();
+            let mut made = std::ptr::null_mut();
+            let end = RegisterEventHotKey(keys.place(), mods, KeyId { signature: u32::from_be_bytes(*b"Nikk"), id: 1 }, target, 0, &mut made);
+            if end != 0 {
+                return Err(format!("macOS does not give these keys to this app; another one may have them ({end}).").into());
+            }
+            self.key = Some(made);
+        }
+        Ok(())
+    }
+
     pub fn open() -> Result<Self, Error> {
         let mut file = running()?;
         flock(&file, FlockOperation::NonBlockingLockExclusive).map_err(|_| "it is running already")?;
@@ -443,7 +507,7 @@ impl Screen {
                 msg_send![&*info, beginActivityWithOptions: 0x00EFFFFFu64, reason: &*why]
             }
         });
-        let mut screen = Screen { main, app, told: Queue::default(), figure: None, panel: None, top: true, focused: false, areas: (Instant::now(), Vec::new()), desktops: Desktops::default(), begun: Instant::now(), _running: file, _awake: awake };
+        let mut screen = Screen { main, app, told: Queue::default(), figure: None, panel: None, top: true, focused: false, areas: (Instant::now(), Vec::new()), desktops: Desktops::default(), begun: Instant::now(), key: None, hears: false, _running: file, _awake: awake };
         screen.areas.1 = screen.areas()?;
         Ok(screen)
     }
@@ -676,6 +740,9 @@ impl Screen {
             return Ok(Some(Told::Close(Who::Figure)));
         }
         loop {
+            if TALK.swap(false, Relaxed) {
+                return Ok(Some(Told::Talk));
+            }
             if let Some(told) = self.told.borrow_mut().pop_front() {
                 return Ok(Some(told));
             }

@@ -6,5 +6,6 @@ pub mod notices;
 pub mod panel;
 pub mod sound;
 pub mod system;
+pub mod wake;
 
 pub type Error = Box<dyn std::error::Error>;

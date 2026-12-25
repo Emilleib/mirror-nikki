@@ -193,6 +193,7 @@ fn slow_dead_and_changed_ones() {
     h.click("Look for modules again");
     assert!(h.desk.tabs().count() == 2);
     h.reach("Modules");
+    h.turn(-120.0);
     h.wait("It has changed since you turned it on.");
     std::os::unix::fs::symlink("/etc/hostname", dir.join("out")).unwrap();
     h.click("Look for modules again");
@@ -317,6 +318,7 @@ fn work_in_the_background() {
     h.click("More");
     h.click("Water glasses");
     h.wait("It can: Bake, Quick, Ring, stir.");
+    h.turn(-120.0);
     h.wait(": The oven is warm");
     h.open("Water glasses");
     h.click("such as gas");

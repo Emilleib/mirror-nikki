@@ -4,6 +4,7 @@ use crate::Error;
 use crate::modules::{Card, Kind, Module, Store, are_on, can_do, create_program, find, has, scripts, seconds, tick, words};
 use crate::modules::program::Program;
 use crate::notices::{self, Notices};
+use crate::wake::{self, Waker};
 use crate::chat::service::Wake;
 use crate::chat::talk::{Talk, at_work, write_secret};
 use crate::chat::turn::Hand;
@@ -21,12 +22,14 @@ fn parts() -> Vec<Card> {
     const BUBBLE: &[[f32; 4]] = &[[4., 5., 20., 5.], [20., 5., 20., 16.], [20., 16., 11., 16.], [11., 16., 7., 20.], [7., 20., 7., 16.], [7., 16., 4., 16.], [4., 16., 4., 5.], [8., 9., 16., 9.], [8., 12., 13., 12.]];
     const CLOCK: &[[f32; 4]] = &[[8., 4., 16., 4.], [16., 4., 20., 8.], [20., 8., 20., 16.], [20., 16., 16., 20.], [16., 20., 8., 20.], [8., 20., 4., 16.], [4., 16., 4., 8.], [4., 8., 8., 4.], [12., 8., 12., 12.], [12., 12., 15., 14.]];
     const HORN: &[[f32; 4]] = &[[4., 10., 4., 14.], [4., 10., 8., 10.], [4., 14., 8., 14.], [8., 10., 15., 5.], [8., 14., 15., 19.], [15., 5., 15., 19.], [6., 14., 7., 19.], [7., 19., 10., 19.], [10., 19., 9., 15.], [18., 9., 20., 7.], [18., 12., 21., 12.], [18., 15., 20., 17.]];
+    const WAVES: &[[f32; 4]] = &[[4., 10., 4., 14.], [8., 7., 8., 17.], [12., 4., 12., 20.], [16., 7., 16., 17.], [20., 10., 20., 14.]];
     let mut parts = vec![
         Card::part("llm", "LLM", "A language model of your choice, set up in its own tab. With it, you can also change what modules keep in your own words.", None, FACE),
         Card::part("chat", "Chat", "Talk in writing.", Some("llm"), BUBBLE),
         Card::part("history", "History", "Several chats, kept and listed.", Some("chat"), CLOCK),
         Card::part("voice", "Voice", "Speaks the replies aloud. Its service is set up in the LLM tab.", Some("chat"), &[]),
         Card::part("listening", "Listening", "Talk instead of writing. Its service is set up in the LLM tab.", Some("chat"), &[]),
+        Card::part(wake::ID, "Wake word", "Talk without pressing anything, by a phrase of your own. The microphone stays open for it.", Some("listening"), WAVES),
     ];
     if notices::HERE {
         parts.push(Card::part(notices::ID, "Notifications", "Calls out what other apps announce, from the apps you choose. It only looks on. Aloud if Voice is on.", None, HORN));
@@ -98,6 +101,8 @@ pub struct Desk {
     filling: BTreeMap<String, BTreeMap<String, String>>, // settings of programs, as they stand in the fields
     next: u64, // when modules are asked again whether they want something
     notices: Option<Notices>, // while that part is on
+    waker: Option<Waker>, // the same
+    woken: bool,
     pub talk: Talk,
     pub dress: Dress,
 }
@@ -111,7 +116,7 @@ impl Desk {
         });
         let settings = kept.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
         let _ = std::fs::remove_dir_all(folder.join("kept/running")); // copies of scripts that were cut off
-        let mut desk = Desk { looking: String::new(), open: BTreeMap::new(), begun: Vec::new(), folder: folder.into(), settings, entries: Vec::new(), wrong: Vec::new(), trouble, wake: wake.clone(), adding: None, added: false, filling: BTreeMap::new(), next: 0, notices: None, talk: Talk::new(folder, wake.clone()), dress: Dress::new(folder, wake) };
+        let mut desk = Desk { looking: String::new(), open: BTreeMap::new(), begun: Vec::new(), folder: folder.into(), settings, entries: Vec::new(), wrong: Vec::new(), trouble, wake: wake.clone(), adding: None, added: false, filling: BTreeMap::new(), next: 0, notices: None, waker: None, woken: false, talk: Talk::new(folder, wake.clone()), dress: Dress::new(folder, wake) };
         desk.talk.muted = desk.settings.muted;
         desk.search();
         desk.talk.parts(desk.has("listening"), desk.has("voice"));
@@ -147,6 +152,10 @@ impl Desk {
 
     /// Looks for modules again. One whose files are still the same goes on undisturbed.
     pub fn search(&mut self) {
+        let waits = self.has(wake::ID);
+        if waits != self.waker.is_some() {
+            self.waker = waits.then(|| Waker::new(&self.folder, self.wake.clone()));
+        }
         let listens = self.has(notices::ID) && notices::HERE;
         if listens != self.notices.is_some() {
             self.notices = listens.then(|| Notices::new(&self.folder, self.wake.clone()));
@@ -220,7 +229,23 @@ impl Desk {
 
     /// Goes on with what arrived from elsewhere; whether there is something new to see.
     pub fn work(&mut self) -> bool {
-        self.jobs() | self.calls() | self.talk.work(&Self::running(&self.entries, &self.settings.free)) | self.dress.work() | self.entries.iter().fold(false, |new, e| matches!(e, Entry::Program(_, Some(p)) if p.news()) || new)
+        self.jobs() | self.calls() | self.woke() | self.talk.work(&Self::running(&self.entries, &self.settings.free)) | self.dress.work() | self.entries.iter().fold(false, |new, e| matches!(e, Entry::Program(_, Some(p)) if p.news()) || new)
+    }
+
+    /// Waits for the wake word.
+    fn woke(&mut self) -> bool {
+        let Some(waker) = &mut self.waker else { return false };
+        let (new, open) = waker.work(self.talk.rests());
+        if open.is_some() {
+            self.talk.listen(open);
+            self.woken = true;
+        }
+        new
+    }
+
+    /// Whether the wake word has just begun to listen. Said once.
+    pub fn just_woken(&mut self) -> bool {
+        std::mem::take(&mut self.woken)
     }
 
     /// Calls out what other apps announced.
@@ -405,6 +430,9 @@ impl Desk {
             _ => {}
         }
         self.talk.unheard.take_if(|u| u.0 == tab);
+        if tab == wake::ID && let Some(waker) = &mut self.waker {
+            return waker.page(ui, look, self.talk.name());
+        }
         if tab == notices::ID && let Some(notices) = &mut self.notices {
             return notices.page(ui, look);
         }

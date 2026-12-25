@@ -9,6 +9,7 @@ LIBS = {
     "Foundation": (F.format("Foundation", "C"), "", "NSString NSArray NSDictionary NSMutableArray NSAutoreleasePool NSThread NSProcessInfo"),
     "CoreFoundation": (F.format("CoreFoundation", "A"), "CFRelease CFRetain CFDataCreate CFDataGetTypeID CFGetTypeID CFEqual CFHash CFCopyDescription CFStringCreateWithBytes CFStringCreateWithBytesNoCopy CFStringGetTypeID kCFAllocatorDefault kCFAllocatorNull", ""),
     "AppKit": (F.format("AppKit", "C"), "", "NSApplication NSWindow NSPanel NSView NSScreen NSEvent NSColor NSCursor NSPasteboard NSWorkspace"),
+    "Carbon": (F.format("Carbon", "A"), "GetEventDispatcherTarget InstallEventHandler RegisterEventHotKey UnregisterEventHotKey", ""),
     "CoreGraphics": (F.format("CoreGraphics", "A"), "CGColorSpaceCreateWithName CGDataProviderCreateWithCFData CGImageCreate CGWindowListCopyWindowInfo", ""),
     "AudioToolbox": (F.format("AudioToolbox", "A"), "AudioQueueNewOutput AudioQueueNewInput AudioQueueAllocateBuffer AudioQueueEnqueueBuffer AudioQueueStart AudioQueueDispose", ""),
     "AVFoundation": (F.format("AVFoundation", "A"), "", ""),

@@ -85,7 +85,7 @@ impl Panel {
                 self.focused = focused;
                 self.events.push(Given::WindowFocused(focused));
             }
-            Told::Redraw(_) | Told::Close(_) | Told::Screens => {}
+            Told::Redraw(_) | Told::Close(_) | Told::Screens | Told::Talk => {}
         }
         self.again();
     }

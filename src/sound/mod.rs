@@ -208,25 +208,51 @@ pub fn play(clip: Clip, mut go_on: impl FnMut(f32) -> bool) -> Result<(), Error>
     }
 }
 
-/// Records until `end` is set or they fall silent. None if nothing was said.
-pub fn record(end: &AtomicBool) -> Result<Option<Vec<i16>>, Error> {
-    let (tell, news): (Sender<Vec<i16>>, Receiver<_>) = channel();
-    let _recording = device::record(tell)?;
-    let mut samples: Vec<i16> = Vec::new();
+/// The microphone, open.
+pub struct Open {
+    pub before: Vec<i16>, // what was said just before, for whoever takes it over
+    _recording: device::Recording,
+    news: Receiver<Vec<i16>>,
+    begun: Instant,
+    works: bool,
+}
+
+impl Open {
+    pub fn start() -> Result<Self, Error> {
+        let (tell, news) = channel();
+        Ok(Open { before: Vec::new(), _recording: device::record(tell)?, news, begun: Instant::now(), works: false })
+    }
+
+    /// What it hears next, if that comes within this time.
+    pub fn next(&mut self, wait: Duration) -> Result<Option<Vec<i16>>, Error> {
+        match self.news.recv_timeout(wait) {
+            Ok(new) => {
+                self.works = true;
+                Ok(Some(new))
+            }
+            Err(RecvTimeoutError::Timeout) if !self.works && self.begun.elapsed() > Duration::from_secs(4) => Err("The microphone gives no sound.".into()),
+            Err(RecvTimeoutError::Timeout) => Ok(None),
+            Err(RecvTimeoutError::Disconnected) => Err("The microphone went away.".into()),
+        }
+    }
+}
+
+/// Records until `end` is set or they fall silent. None if nothing was said. A microphone that is `open` already came by the
+/// wake word: then nobody presses the button again, so it does not wait long for the first word.
+pub fn record(open: Option<Open>, end: &AtomicBool) -> Result<Option<Vec<i16>>, Error> {
+    // The last sound of the phrase is not yet a question.
+    let (patience, deaf) = if open.is_some() { (Duration::from_secs(6), Duration::from_millis(250)) } else { (LONGEST, Duration::ZERO) };
+    let mut open = open.map_or_else(Open::start, Ok)?;
+    let mut samples = std::mem::take(&mut open.before);
     let begun = Instant::now();
     let (mut heard, mut quiet) = (false, Instant::now());
-    while !end.load(Relaxed) && begun.elapsed() < LONGEST && !(heard && quiet.elapsed() > SILENCE) {
-        match news.recv_timeout(Duration::from_millis(100)) {
-            Ok(new) => {
-                if level(&new) > LOUD {
-                    heard = true;
-                    quiet = Instant::now();
-                }
-                samples.extend(new);
+    while !end.load(Relaxed) && begun.elapsed() < if heard { LONGEST } else { patience } && !(heard && quiet.elapsed() > SILENCE) {
+        if let Some(new) = open.next(Duration::from_millis(100))? {
+            if level(&new) > LOUD && begun.elapsed() >= deaf {
+                heard = true;
+                quiet = Instant::now();
             }
-            Err(RecvTimeoutError::Timeout) if samples.is_empty() && begun.elapsed() > Duration::from_secs(4) => return Err("The microphone gives no sound.".into()),
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return Err("The microphone went away.".into()),
+            samples.extend(new);
         }
     }
     Ok(heard.then_some(samples))

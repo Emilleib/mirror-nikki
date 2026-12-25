@@ -3,6 +3,7 @@ use crate::window::{Told, Who};
 use egui::{Modifiers, MouseWheelUnit, PointerButton, vec2};
 use mirror_nikki::Error;
 use mirror_nikki::system::place::Area;
+use mirror_nikki::system::shortcut::Shortcut;
 use mirror_nikki::chat::service::Wake;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -194,6 +195,7 @@ unsafe extern "system" fn heard(window: HWND, what: u32, w: WPARAM, l: LPARAM) -
             }
             WM_SYSCHAR => {} // else it would beep
             WM_SETFOCUS | WM_KILLFOCUS if who == Who::Panel => tell(Told::Focus(what == WM_SETFOCUS)),
+            WM_HOTKEY => tell(Told::Talk),
             WM_DISPLAYCHANGE | WM_DPICHANGED => tell(Told::Screens),
             WM_CLOSE => tell(Told::Close(who)),
             WM_ENDSESSION if w != 0 => tell(Told::Close(Who::Figure)),
@@ -311,6 +313,11 @@ pub fn quit() -> Result<(), Error> {
         unsafe { PostMessageW(window, WM_CLOSE, 0, 0) };
     }
     Ok(())
+}
+
+/// Only Linux needs this: here the app has the shortcut itself.
+pub fn talk() -> Result<(), Error> {
+    Err("choose a shortcut in the LLM tab, under Listening".into())
 }
 
 fn area(r: RECT) -> Area {
@@ -574,6 +581,21 @@ impl Screen {
                 }
             }
         });
+        Ok(())
+    }
+
+    /// Takes these keys in every app, and gives back the ones before.
+    pub fn shortcut(&mut self, keys: Option<Shortcut>) -> Result<(), Error> {
+        let window = there();
+        // SAFETY: the figure's window is this thread's, and lives as long as the program.
+        unsafe {
+            UnregisterHotKey(window, 1);
+            let Some(keys) = keys else { return Ok(()) };
+            let mods = [(keys.alt, MOD_ALT), (keys.ctrl, MOD_CONTROL), (keys.shift, MOD_SHIFT), (keys.command, MOD_WIN)].into_iter().filter(|m| m.0).fold(MOD_NOREPEAT, |all, m| all | m.1);
+            if RegisterHotKey(window, 1, mods, keys.key as u32) == 0 {
+                return Err("Windows does not give these keys to this app; another one may have them.".into());
+            }
+        }
         Ok(())
     }
 

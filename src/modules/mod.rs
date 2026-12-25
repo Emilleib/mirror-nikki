@@ -25,7 +25,7 @@ const BUILT_IN: [(&str, &str, &str); 2] = [
     ("schedule", include_str!("../../modules/schedule/extra.json"), include_str!("../../modules/schedule/module.lua")),
 ];
 /// Names that are taken by the app itself.
-const PARTS: [&str; 7] = ["llm", "chat", "history", "voice", "listening", crate::notices::ID, "more"];
+const PARTS: [&str; 8] = ["llm", "chat", "history", "voice", "listening", crate::notices::ID, crate::wake::ID, "more"];
 pub const GUIDE: &str = include_str!("../../modules/README.md");
 const TEMPLATE: [(&str, &str); 2] = [("extra.json", include_str!("../../modules/_template/extra.json")), ("module.lua", include_str!("../../modules/_template/module.lua"))];
 
