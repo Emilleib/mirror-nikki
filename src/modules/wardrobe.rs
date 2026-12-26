@@ -11,7 +11,8 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
 pub const ID: &str = "wardrobe";
-pub const NIKKI: &str = "nikki"; // she comes with the app: no files, and always there
+pub const NIKKI: &str = "nikki"; // she comes with the app: no files, and here from the start
+const REMOVED: &str = "removed"; // the folder of the last one that was, to be brought back
 const MOST: usize = 60;
 const LETTERS: usize = 40;
 const TALL: usize = 300; // of the small picture
@@ -23,6 +24,8 @@ struct Note {
     mark: String, // of its files
     colours: Option<Colours>,
     was: Vec<String>, // names it had before: jobs may still use them
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    out: bool, // only Nikki: the user does not want her here
 }
 
 /// An outfit as the page shows it.
@@ -101,11 +104,16 @@ impl Wardrobe {
         write_whole(&self.at(id).join("outfit.json"), &serde_json::to_string_pretty(note)?)
     }
 
-    /// Nikki first, then the others in the order they came.
+    /// Nikki first if she is wanted, then the others in the order they came.
     fn all(&self) -> Vec<(String, Note)> {
         let mut ids: Vec<u64> = std::fs::read_dir(self.data.join(ID)).into_iter().flatten().flatten().filter_map(|f| f.file_name().to_str()?.parse().ok()).collect();
         ids.sort();
-        std::iter::once(NIKKI.to_string()).chain(ids.iter().map(u64::to_string)).filter_map(|id| { let note = self.note(&id)?; Some((id, note)) }).collect()
+        std::iter::once(NIKKI.to_string()).chain(ids.iter().map(u64::to_string)).filter_map(|id| { let note = self.note(&id).filter(|n| !n.out)?; Some((id, note)) }).collect()
+    }
+
+    /// Whether it is Nikki who is on show.
+    pub fn is_nikki(&self) -> Result<bool, Error> {
+        Ok(!self.given.get() && self.mark()?.is_empty())
     }
 
     /// The one on show, if it is kept as it is.
@@ -144,6 +152,10 @@ impl Wardrobe {
         if self.given.get() {
             return Err("What is on show was named when the app was started. Choose it under Look first.".into());
         }
+        if self.is_nikki()? {
+            self.take_in(false)?; // she has a name and needs no files
+            return Ok(NIKKI.into());
+        }
         let name = self.named(name, instead)?;
         let (mark, all) = (self.mark()?, self.all());
         if let Some(same) = all.iter().find(|o| o.1.mark == mark && Some(o.0.as_str()) != instead) {
@@ -164,7 +176,7 @@ impl Wardrobe {
                 copy(&self.look().join(&file), &new.join(&file))?;
             }
             small(&new)?;
-            self.write("new", &Note { name, mark, colours: self.colours(), was })?;
+            self.write("new", &Note { name, mark, colours: self.colours(), was, out: false })?;
             if self.at(&id).exists() {
                 std::fs::remove_dir_all(self.at(&id))?;
             }
@@ -190,6 +202,7 @@ impl Wardrobe {
                 (Some(now), None)
             }
             None if self.given.get() => (None, None), // it is a file of the user's
+            None if self.is_nikki()? => (Some(NIKKI.into()), None), // not wanted here, and never lost
             None => {
                 let name = (1..).map(|n| if n == 1 { "Unsaved look".to_string() } else { format!("Unsaved look {n}") }).find(|n| !all.iter().any(|o| same(&o.1.name, n))).unwrap();
                 (Some(self.keep(&name, None)?), Some(name))
@@ -218,10 +231,31 @@ impl Wardrobe {
         self.write(id, &note)
     }
 
-    /// Only out of the wardrobe: if it is on show, it stays there.
+    fn take_in(&self, out: bool) -> Result<(), Error> {
+        self.write(NIKKI, &Note { out, ..self.note(NIKKI).unwrap_or_default() })
+    }
+
+    /// Only out of the wardrobe: if it is on show, it stays there. The last one can be brought back.
     pub fn remove(&self, id: &str) -> Result<(), Error> {
-        self.note(id).filter(|_| id != NIKKI).ok_or("That one stays.")?;
-        Ok(std::fs::remove_dir_all(self.at(id))?)
+        self.note(id).filter(|n| !n.out).ok_or("That outfit is not there any more.")?;
+        if id == NIKKI {
+            return self.take_in(true);
+        }
+        if self.at(REMOVED).exists() {
+            std::fs::remove_dir_all(self.at(REMOVED))?;
+        }
+        Ok(std::fs::rename(self.at(id), self.at(REMOVED))?)
+    }
+
+    /// Takes back the last removal, of the one that had this id.
+    pub fn bring_back(&self, id: &str) -> Result<(), Error> {
+        if id == NIKKI {
+            return self.take_in(false);
+        }
+        if id.parse::<u64>().is_err() || self.at(id).exists() || !self.at(REMOVED).exists() {
+            return Err("It cannot be brought back any more.".into());
+        }
+        Ok(std::fs::rename(self.at(REMOVED), self.at(id))?)
     }
 
     /// Its small picture. Nikki's is made when it is first wanted.

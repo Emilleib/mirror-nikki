@@ -3,7 +3,7 @@ local wardrobe = app.wardrobe  -- nil while the module is only tried out
 local ACROSS = 3
 
 local name, trouble, told = "", nil, nil
-local names, sure = {}, nil  -- names being changed, by id; the one to remove
+local names, sure, gone = {}, nil, nil  -- names being changed, by id; the one to remove; the last that was
 
 local function trim(text)
   return tostring(text or ""):match("^%s*(.-)%s*$")
@@ -11,7 +11,7 @@ end
 
 local function attempt(act, ...)
   local all = table.pack(pcall(act, ...))
-  trouble, told = nil, nil
+  trouble, told, gone, sure = nil, nil, nil, nil
   if not all[1] then trouble = tostring(all[2]) end
   return table.unpack(all, 1, all.n)
 end
@@ -31,6 +31,11 @@ end
 
 local function keep_part(ui, all)
   ui:card(function()
+    if wardrobe.is_nikki() then
+      ui:text("Nikki is not in the wardrobe.")
+      if ui:button("Put back") then attempt(wardrobe.keep, "Nikki") end
+      return
+    end
     ui:text("This look is not in the wardrobe yet.")
     local enter, same
     name, enter = ui:input("name", name, { hint = "Name, such as Pajamas", most = 40 })
@@ -61,24 +66,31 @@ local function page(ui)
   if trouble then ui:text(trouble, { tone = "danger" }) end
   if told then small(ui, told, false) end
   if worn then small(ui, "To add one, choose it under More, Look. Then come back here to keep it.") end
-  if #all < 2 then return end
+  if gone then
+    local it = gone
+    ui:row(function()
+      small(ui, it.name .. " was removed.", false)
+      if ui:button("Undo") then attempt(wardrobe.bring_back, it.id) end
+    end)
+  end
+  if #all == 0 then return end
   ui:fold("edit", "Rename or remove", function()
-    for i = 2, #all do -- the first came with the app
-      local it, enter = all[i], nil
+    for i, it in ipairs(all) do
+      if i > 1 then ui:line() end
       ui:row(function()
-        local text
-        text, enter = ui:input("name" .. it.id, names[it.id] or it.name, { most = 40, width = 200 })
+        if it.id == "nikki" then return ui:text(it.name) end
+        local text, enter = ui:input("name" .. it.id, names[it.id] or it.name, { most = 40, width = 160 })
         names[it.id] = text ~= it.name and text or nil
         if trim(text) ~= it.name and (ui:button("Rename") or enter) and attempt(wardrobe.rename, it.id, text) then names[it.id] = nil end
       end, function()
-        if ui:button(sure == it.id and "Remove?" or "×", { plain = true, tone = sure == it.id and "danger" or "muted", help = "Remove from the wardrobe" }) then
-          if sure == it.id then
-            sure, names[it.id] = nil, nil
-            attempt(wardrobe.remove, it.id)
-          else
-            sure = it.id
-          end
+        if sure ~= it.id then
+          if ui:button("Remove") then sure = it.id end
+          return
         end
+        if ui:button("Yes, remove", { tone = "danger" }) and attempt(wardrobe.remove, it.id) then
+          names[it.id], gone = nil, it
+        end
+        if ui:button("No") then sure = nil end
       end)
     end
   end)

@@ -82,7 +82,8 @@ In more detail:
 - Wardrobe (`modules/wardrobe.rs`, `modules/wardrobe/`): each outfit is a folder in the data folder's `wardrobe/`, laid out like `look/`, and is
   copied over that one when it is put on. An outfit is known by the hash of its pictures and model; what is hidden and the colours go back
   into it when another is put on. A look that is in no outfit is kept first, so changing never loses one. Schedule starts them as `Wear NAME`,
-  without a model. Only the app's own Wardrobe gets `app.wardrobe`.
+  without a model. What is removed last stays in `wardrobe/removed/`, for Undo; Nikki, who has no files, is only marked as not wanted.
+  Only the app's own Wardrobe gets `app.wardrobe`.
 - What can grow long is searched, folded or scrolled: More shows a line for each module and the rest when it is opened. What a program may do
   is always shown before it is turned on.
 - MCP servers as modules (`modules/program.rs`): the app is the client, over stdin and stdout. They run on threads, so `chat/turn.rs` goes on when

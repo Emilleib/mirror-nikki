@@ -45,6 +45,14 @@ fn write(h: &mut Hand, field: &str, text: &str) {
     h.write(text);
 }
 
+/// Removes the one in that row, counted from 0.
+fn remove(h: &mut Hand, row: usize) {
+    h.reach("Remove");
+    let at = h.seen.iter().filter(|s| s.0 == "Remove").nth(row).unwrap().1.center();
+    h.click_at(at);
+    h.click("Yes, remove");
+}
+
 /// The module as the assistant has it, on the same files.
 fn module(data: &Path) -> Module {
     let card = find(&data.join("modules")).0.into_iter().find(|c| c.id == "wardrobe").unwrap();
@@ -121,10 +129,7 @@ fn kept_and_worn() {
     assert!(h.folder.join("look/figure.iki").is_file() && !h.folder.join("look/idle.png").exists());
 
     // Out of the wardrobe, but still on show.
-    h.reach("×");
-    let last = h.seen.iter().filter(|s| s.0 == "×").max_by(|a, b| a.1.min.y.total_cmp(&b.1.min.y)).unwrap().1.center();
-    h.click_at(last);
-    h.click("Remove?");
+    remove(&mut h, 2);
     again(&mut h);
     assert!(h.sees("not in the wardrobe yet") && !h.sees("Unsaved look 2"), "{:?}", h.texts());
     assert_eq!(h.desk.dress.looks.kind(), Kind::Model);
@@ -133,6 +138,48 @@ fn kept_and_worn() {
     write(&mut h, "Name, such as Pajamas", "red dress");
     h.click("Replace Red dress");
     assert!(!h.sees("not in the wardrobe yet") && h.sees("red dress") && !h.sees("Red dress"), "{:?}", h.texts());
+}
+
+#[test]
+fn nikki_can_go_and_what_was_removed_comes_back() {
+    let mut h = begin("wardrobe-remove", json!({"wardrobe": ""}));
+    h.desk.dress.looks.save_picture("idle", &picture([200, 40, 60])).unwrap();
+    work(&mut h);
+    write(&mut h, "Name, such as Pajamas", "Mine");
+    h.click("Keep");
+    h.click("Nikki");
+    work(&mut h);
+    let names = |h: &Hand| module(&h.folder).now().unwrap();
+
+    // Nikki is on show and goes: she stays there, and the other one is untouched.
+    h.click("Rename or remove");
+    h.picture("wardrobe-rows");
+    remove(&mut h, 0);
+    assert!(h.sees("Nikki was removed.") && names(&h).ends_with("Outfits: Mine"), "{:?} {}", h.texts(), names(&h));
+    assert!(h.folder.join("wardrobe/1/idle.png").is_file() && h.sees("Nikki is not in the wardrobe."));
+    h.picture("wardrobe-gone");
+    h.click("Undo");
+    assert!(names(&h).ends_with("Outfits: Nikki, Mine"));
+    remove(&mut h, 0);
+    h.click("Mine");
+    work(&mut h);
+    assert_eq!(h.desk.dress.looks.kind(), Kind::Pictures);
+    again(&mut h);
+    assert!(names(&h).ends_with("On show now: Mine\nOutfits: Mine"), "and nothing was kept for her: {}", names(&h));
+
+    // Without her, the last one can go too, and come back with all it had.
+    h.desk.dress.looks.reset().unwrap();
+    work(&mut h);
+    remove(&mut h, 0);
+    assert!(names(&h).ends_with("Outfits: ") && h.sees("Mine was removed."), "{:?}", h.texts());
+    h.click("Undo");
+    h.click("Mine");
+    work(&mut h);
+    assert_eq!(h.desk.dress.looks.kind(), Kind::Pictures);
+    h.desk.dress.looks.reset().unwrap();
+    work(&mut h);
+    h.click("Put back");
+    assert!(names(&h).ends_with("On show now: Nikki\nOutfits: Nikki, Mine"), "{}", names(&h));
 }
 
 #[test]

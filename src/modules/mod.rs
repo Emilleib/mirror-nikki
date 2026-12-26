@@ -1069,6 +1069,10 @@ fn lend_wardrobe(lua: &Lua, wardrobe: Rc<Wardrobe>, look: Rc<Cell<Look>>, until:
     lent.set("rename", lua.create_function(move |_, (id, name): (String, String)| w.rename(&id, &name).map_err(wrong))?)?;
     let w = wardrobe.clone();
     lent.set("remove", lua.create_function(move |_, id: String| w.remove(&id).map_err(wrong))?)?;
+    let w = wardrobe.clone();
+    lent.set("bring_back", lua.create_function(move |_, id: String| w.bring_back(&id).map_err(wrong))?)?;
+    let w = wardrobe.clone();
+    lent.set("is_nikki", lua.create_function(move |_, ()| w.is_nikki().map_err(wrong))?)?;
     lent.set("tile", lua.create_function(move |_, (id, name, worn): (String, String, bool)| {
         let file = wardrobe.picture(&id);
         let given = here(|ui| tile(ui, &file, &name, worn, &look.get()));
