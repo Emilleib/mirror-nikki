@@ -2,7 +2,8 @@
 use crate::panel::dress::{Colours, Dress};
 use crate::Error;
 use crate::modules::{Card, Kind, Module, Store, are_on, can_do, create_program, find, has, scripts, seconds, tick, words};
-use crate::modules::program::Program;
+use crate::modules::program::{Program, Trigger};
+use crate::modules::wardrobe::{self, Wardrobe};
 use crate::notices::{self, Notices};
 use crate::wake::{self, Waker};
 use crate::chat::service::Wake;
@@ -15,6 +16,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const MORE: &str = "more";
+const WEAR: &str = "Wear "; // and an outfit: what Schedule can start
 
 /// The parts that are not Lua, in the order they stand under More.
 fn parts() -> Vec<Card> {
@@ -90,6 +92,7 @@ pub struct Desk {
     looking: String, // what is searched for among the modules
     open: BTreeMap<String, bool>, // the parts of More that were opened or closed
     begun: Vec<Begun>,
+    outfits: Vec<Trigger>, // to be put on at a set time
     folder: PathBuf,
     settings: Settings,
     entries: Vec<Entry>,
@@ -116,7 +119,7 @@ impl Desk {
         });
         let settings = kept.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
         let _ = std::fs::remove_dir_all(folder.join("kept/running")); // copies of scripts that were cut off
-        let mut desk = Desk { looking: String::new(), open: BTreeMap::new(), begun: Vec::new(), folder: folder.into(), settings, entries: Vec::new(), wrong: Vec::new(), trouble, wake: wake.clone(), adding: None, added: false, filling: BTreeMap::new(), next: 0, notices: None, waker: None, woken: false, talk: Talk::new(folder, wake.clone()), dress: Dress::new(folder, wake) };
+        let mut desk = Desk { looking: String::new(), open: BTreeMap::new(), begun: Vec::new(), outfits: Vec::new(), folder: folder.into(), settings, entries: Vec::new(), wrong: Vec::new(), trouble, wake: wake.clone(), adding: None, added: false, filling: BTreeMap::new(), next: 0, notices: None, waker: None, woken: false, talk: Talk::new(folder, wake.clone()), dress: Dress::new(folder, wake) };
         desk.talk.muted = desk.settings.muted;
         desk.search();
         desk.talk.parts(desk.has("listening"), desk.has("voice"));
@@ -229,7 +232,25 @@ impl Desk {
 
     /// Goes on with what arrived from elsewhere; whether there is something new to see.
     pub fn work(&mut self) -> bool {
-        self.jobs() | self.calls() | self.woke() | self.talk.work(&Self::running(&self.entries, &self.settings.free)) | self.dress.work() | self.entries.iter().fold(false, |new, e| matches!(e, Entry::Program(_, Some(p)) if p.news()) || new)
+        self.changed() | self.jobs() | self.calls() | self.woke() | self.talk.work(&Self::running(&self.entries, &self.settings.free)) | self.dress.work() | self.entries.iter().fold(false, |new, e| matches!(e, Entry::Program(_, Some(p)) if p.news()) || new)
+    }
+
+    fn wardrobe(&self) -> Option<&Wardrobe> {
+        self.entries.iter().find_map(|e| if let Entry::On(m) = e { m.wardrobe.as_deref() } else { None })
+    }
+
+    /// Shows what was put on in the wardrobe.
+    fn changed(&mut self) -> bool {
+        let given = self.dress.looks.kind() == crate::figure::looks::Kind::Given;
+        let Some(wardrobe) = self.wardrobe() else { return false };
+        wardrobe.given.set(given);
+        let Some(colours) = wardrobe.just_changed() else { return false };
+        self.dress.looks.again();
+        if let Some(colours) = colours {
+            self.settings.colours = colours;
+            self.keep();
+        }
+        true
     }
 
     /// Waits for the wake word.
@@ -274,7 +295,7 @@ impl Desk {
         let programs = || self.entries.iter().filter_map(|e| if let Entry::Program(_, Some(p)) = e { Some(p.caller()) } else { None });
         let timed = self.entries.iter().any(|e| matches!(e, Entry::On(m) if m.card.id == "schedule"));
         programs().for_each(|p| p.set_timed(timed));
-        can_do(programs().flat_map(|p| p.triggers()).collect(), self.has("chat") && (programs().next().is_some() || self.talk.is_claude()));
+        can_do(programs().flat_map(|p| p.triggers()).chain(self.outfits.iter().cloned()).collect(), self.has("chat") && (programs().next().is_some() || self.talk.is_claude()));
         for plan in programs().flat_map(|p| p.plans()) {
             for e in &self.entries {
                 if let Entry::On(m) = e && let Err(err) = m.plan(&plan) {
@@ -308,6 +329,10 @@ impl Desk {
             return news;
         }
         self.next = now + 5;
+        self.outfits = self.wardrobe().filter(|_| timed).and_then(|w| w.list().ok()).into_iter().flatten().map(|o| {
+            let name = format!("{WEAR}{}", o.name);
+            Trigger { module: wardrobe::ID.into(), title: name.clone(), name }
+        }).collect();
         let can = self.has("chat");
         for e in &self.entries {
             let Entry::On(m) = e else { continue };
@@ -327,7 +352,14 @@ impl Desk {
                 self.talk.announce(&m.card.id, &due.title, text);
             } else if let Some((program, name)) = due.run {
                 let script = || self.entries.iter().find_map(|e| if let Entry::On(m) = e { m.scripts.as_ref() } else { None }).filter(|_| program == scripts::ID).map(|s| s.run(&name));
-                match script().or_else(|| programs().find(|p| p.triggers().iter().any(|t| t.module == program && t.name == name)).and_then(|p| p.trigger(&name))) {
+                let outfit = || {
+                    let name = name.strip_prefix(WEAR).filter(|_| program == wardrobe::ID)?;
+                    let (tell, end) = std::sync::mpsc::channel();
+                    let worn = self.wardrobe()?.find(name).and_then(|o| self.wardrobe().unwrap().wear(&o.id));
+                    let _ = tell.send(worn.map(|_| String::new()).map_err(|e| e.to_string())); // seen, so not said
+                    Some(end)
+                };
+                match script().or_else(outfit).or_else(|| programs().find(|p| p.triggers().iter().any(|t| t.module == program && t.name == name)).and_then(|p| p.trigger(&name))) {
                     Some(end) => self.begun.push(Begun { module: m.card.id.clone(), id: due.id, title: due.title, end }),
                     None => self.talk.errands.push((m.card.id.clone(), due.id, format!("\"{name}\" is not there, or its module is off."), true)),
                 }

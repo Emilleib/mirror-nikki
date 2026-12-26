@@ -1,0 +1,6 @@
+{
+  "title": "Wardrobe",
+  "about": "Keeps several looks, each with its colours. Change with a click, by asking, or at set times with Schedule.",
+  "rules": "The outfits are looks of your own. Change with wardrobe_wear only when they ask for it, and pick by its name. For a set time, make a job of kind run with the text Wear and the name, such as Wear Pajamas. You cannot make new ones: they choose one under More, Look, and keep it in the Wardrobe tab.",
+  "icon": [[10, 6, 12, 4], [12, 4, 14, 6], [14, 6, 12, 8], [12, 8, 12, 11], [12, 11, 3, 18], [3, 18, 21, 18], [21, 18, 12, 11]]
+}

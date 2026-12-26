@@ -10,6 +10,7 @@ you turn on what you want:
 - **Tasks**: a list with days
 - **Schedule**: reminders, scripts and small jobs at set times
 - **Pings**: Claude Code, or any program that speaks MCP, says when something is done; tell your companion beforehand what to do then, or if no word comes in time
+- **Wardrobe**: several looks to change between, each with its colours: with a click, by asking, or at set times with Schedule
 - **LLM** and **Chat**: any service that speaks OpenAI's API, one on your own computer too, or Claude Code
 - **History**: several chats, kept and listed
 - **Voice** and **Listening**: with a service of your choice, and a keyboard shortcut for the microphone

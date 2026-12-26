@@ -59,11 +59,20 @@ impl Hand {
 
     /// Turns the wheel until that is in sight.
     pub fn reach(&mut self, text: &str) {
-        for step in 0..80 { // further down, then further up
-            if self.seen.iter().any(|s| s.0 == text && s.1.max.y < SIZE.1 as f32) {
+        let at = |h: &Self| h.seen.iter().find(|s| s.0 == text && s.1.max.y < SIZE.1 as f32 - 24.0).map(|s| s.1);
+        for step in 0..120 { // further down, then further up
+            if at(self).is_some() {
                 break;
             }
             self.turn(if step < 40 { -60.0 } else { 60.0 });
+        }
+        // The page glides on for a while: a click has to wait until it stands.
+        for _ in 0..20 {
+            let before = at(self);
+            self.give(vec![]);
+            if at(self) == before {
+                break;
+            }
         }
     }
 
@@ -117,6 +126,19 @@ impl Hand {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("{text:?} never came: {:?}", self.texts());
+    }
+
+    /// The same for what stands further down: turns the wheel until it is in sight.
+    pub fn wait_below(&mut self, text: &str) {
+        for _ in 0..100 {
+            self.desk.work();
+            self.turn(-60.0);
+            if self.sees(text) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(40));
         }
         panic!("{text:?} never came: {:?}", self.texts());
     }

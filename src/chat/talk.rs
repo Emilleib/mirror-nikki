@@ -1098,7 +1098,11 @@ impl Talk {
             _ => return,
         };
         let said = ui.add(Label::new(RichText::new(text).small().color(color(tone))).wrap());
-        if !self.finding && !ui.clip_rect().contains_rect(said.rect) {
+        // Brought into sight once: after that the page is theirs, to scroll up to what it is about.
+        let id = Id::new("how it went");
+        let new = ui.data(|d| d.get_temp::<String>(id)).is_none_or(|last| last != text);
+        ui.data_mut(|d| d.insert_temp(id, text.to_string()));
+        if new && !self.finding && !ui.clip_rect().contains_rect(said.rect) {
             said.scroll_to_me(None);
         }
     }

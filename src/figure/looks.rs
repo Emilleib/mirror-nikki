@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 const NIKKI: &str = include_str!("../../assets/nikki.iki");
-const MODEL: &str = "figure.iki";
+pub const MODEL: &str = "figure.iki";
 
 /// A figure that can be drawn, of either kind.
 pub enum Shown {
@@ -124,14 +124,19 @@ impl Looks {
         }
     }
 
-    /// The figure in small, to take colours from.
-    pub fn sample(&self) -> Result<Vec<u32>, Error> {
-        let mut shown = self.read(128.0, Chance(1))?;
-        let (w, h) = ((128.0 * shown.aspect()).ceil() as usize, 128);
+    /// Reads anew what is in the folder, after something else has changed it.
+    pub fn again(&mut self) {
+        *self = Looks { stamp: self.stamp + 1, ..Looks::new(std::mem::take(&mut self.folder)) };
+    }
+
+    /// The figure in small: its width, its height and its pixels.
+    pub fn sample(&self, h: usize) -> Result<(usize, usize, Vec<u32>), Error> {
+        let mut shown = self.read(h as f64, Chance(1))?;
+        let w = (h as f64 * shown.aspect()).ceil() as usize;
         let mut pixels = vec![0; w * h];
         shown.moved(0.0, (w, h), 0.0);
         shown.show(w, h, &mut pixels);
-        Ok(pixels)
+        Ok((w, h, pixels))
     }
 
     fn write(&mut self, name: &str, data: &[u8]) -> Result<(), Error> {

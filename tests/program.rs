@@ -69,7 +69,7 @@ fn turn_on(h: &mut Hand) {
     h.click("More");
     h.click("Water glasses");
     h.turn(-300.0); // what it says stands below it
-    h.wait("It can: add, Read the count, sleep, die.");
+    h.wait_below("It can: add, Read the count, sleep, die.");
     h.reach("Modules");
     h.click("Chat");
 }
@@ -177,7 +177,7 @@ fn slow_dead_and_changed_ones() {
     h.until("gone", |_| !there());
     h.click("Water glasses");
     h.turn(-300.0); // what it says stands below it
-    h.wait("It can: add");
+    h.wait_below("It can: add");
     h.reach("Modules");
     h.click("Chat");
     send(&mut h, "die");
@@ -194,7 +194,7 @@ fn slow_dead_and_changed_ones() {
     let mut again = Desk::new(&h.folder, Arc::new(|| ()));
     std::mem::swap(&mut h.desk, &mut again);
     drop(again);
-    h.wait("It can: add");
+    h.wait_below("It can: add");
     std::fs::write(dir.join("server.py"), format!("{SERVER}#")).unwrap();
     h.click("Your own modules");
     h.click("Look for modules again");
@@ -205,7 +205,7 @@ fn slow_dead_and_changed_ones() {
     std::os::unix::fs::symlink("/etc/hostname", dir.join("out")).unwrap();
     h.click("Look for modules again");
     h.reach("Modules");
-    h.wait("water: the link out leads out of the folder");
+    h.wait_below("water: the link out leads out of the folder");
 }
 
 #[test]
@@ -327,7 +327,7 @@ fn work_in_the_background() {
     h.click("More");
     h.click("Water glasses");
     h.turn(-300.0); // what it says stands below it
-    h.wait("It can: Bake, Quick, Ring, stir.");
+    h.wait_below("It can: Bake, Quick, Ring, stir.");
     h.turn(-120.0);
     h.wait(": The oven is warm");
     h.open("Water glasses");
@@ -337,7 +337,7 @@ fn work_in_the_background() {
     h.key(Key::Tab);
     h.picture("program-settings");
     h.click("Save");
-    h.wait("It can: Bake");
+    h.wait_below("It can: Bake");
     assert!(!h.sees("Save"));
     let set = h.folder.join("set/cake.json");
     assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&set).unwrap().permissions()) & 0o077, 0);
@@ -456,7 +456,7 @@ fn rehearsal() {
         h.turn(-60.0);
         std::thread::sleep(Duration::from_millis(20));
     }
-    h.wait("It can:");
+    h.wait_below("It can:");
     h.reach("Modules");
     h.click("Chat");
     for words in say.lines() {

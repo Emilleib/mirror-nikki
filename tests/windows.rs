@@ -85,7 +85,7 @@ fn a_program_as_a_module() {
     h.desk = Desk::new(&h.folder, Arc::new(|| ()));
     h.give(vec![]);
     h.click("Water glasses");
-    h.wait("It can: add.");
+    h.wait_below("It can: add.");
     h.reach("Modules");
     h.click("Chat");
     h.click("Write to Nikki…");

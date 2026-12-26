@@ -376,16 +376,7 @@ impl Dress {
             if let (true, Some(image)) = (own, self.thumbs.1.iter().find(|t| t.0 == part).map(|t| &t.1)) {
                 // Kept with the panel's own memory: another panel needs its own.
                 let id = egui::Id::new(("thumb", part));
-                let mark = Arc::as_ptr(image) as usize;
-                let kept = ui.data(|d| d.get_temp::<(usize, egui::TextureHandle)>(id)).filter(|k| k.0 == mark);
-                let (_, texture) = kept.unwrap_or_else(|| {
-                    let new = (mark, ui.ctx().load_texture(part, image.clone(), Default::default()));
-                    ui.data_mut(|d| d.insert_temp(id, new.clone()));
-                    new
-                });
-                let size = texture.size_vec2();
-                let fit = Rect::from_center_size(place.center(), size * ((THUMB - 4.0) / size.max_elem()));
-                ui.painter().image(texture.id(), fit, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
+                picture(ui, id, Arc::as_ptr(image) as usize, place.shrink(2.0), || image.clone());
             }
             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                 if ui.add_enabled(!self.busy && (part == "idle" || kind == Kind::Pictures), egui::Button::new("Choose…")).clicked() {
@@ -495,8 +486,8 @@ impl Dress {
             ui.label("Match the figure:");
             for (title, dark) in [("Light", false), ("Dark", true)] {
                 if ui.button(title).clicked() {
-                    match self.looks.sample() {
-                        Ok(pixels) => {
+                    match self.looks.sample(128) {
+                        Ok((.., pixels)) => {
                             let (back, accent) = match_to(&pixels, dark);
                             *colours = Colours::own(back, accent);
                         }
@@ -519,6 +510,19 @@ impl Drop for Dress {
             stop.store(true, Relaxed);
         }
     }
+}
+
+/// Draws a picture as large as fits. It is made only if the one drawn under that id last had another mark.
+pub fn picture(ui: &Ui, id: egui::Id, mark: usize, place: Rect, make: impl FnOnce() -> Arc<ColorImage>) {
+    let kept = ui.data(|d| d.get_temp::<(usize, egui::TextureHandle)>(id)).filter(|k| k.0 == mark);
+    let (_, texture) = kept.unwrap_or_else(|| {
+        let new = (mark, ui.ctx().load_texture("picture", make(), Default::default()));
+        ui.data_mut(|d| d.insert_temp(id, new.clone()));
+        new
+    });
+    let size = texture.size_vec2();
+    let fit = Rect::from_center_size(place.center(), size * (place.size() / size).min_elem());
+    ui.painter().image(texture.id(), fit, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
 }
 
 fn thumb(file: &Path) -> Option<ColorImage> {

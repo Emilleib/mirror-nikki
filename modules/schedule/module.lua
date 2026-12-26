@@ -671,8 +671,8 @@ local function line(job)
   return text
 end
 
-local KIND = { about = "remind: only for a text that is complete already and is said to them word for word, such as 'Take the washing in'. do: for everything you must find out, look up, sum up, write or decide at that time, such as telling them what is on a list. You are given the text then and carry it out. run: starts a script that is saved already, without you.", enum = { "remind", "do", "run" } }
-local TEXT = "For remind, what is said to them. For do, what you must do then, complete in itself: you will be given nothing else. For run, only the script's name, exactly as listed."
+local KIND = { about = "remind: only for a text that is complete already and is said to them word for word, such as 'Take the washing in'. do: for everything you must find out, look up, sum up, write or decide at that time, such as telling them what is on a list. You are given the text then and carry it out. run: starts a script that is saved already, or what else is listed as there to run, without you.", enum = { "remind", "do", "run" } }
+local TEXT = "For remind, what is said to them. For do, what you must do then, complete in itself: you will be given nothing else. For run, only its name, exactly as listed."
 -- What they are asked before a job that acts by itself is made; reminders are not asked about.
 local FREELY = "It may then run without asking."
 -- The text of a script that waits to be allowed, if it does.
@@ -729,7 +729,10 @@ return {
     for _, it in ipairs(scripts and scripts.list() or {}) do
       all[#all + 1] = it.name .. (it.about ~= "" and ": " .. it.about or "") .. (it.allowed and "" or " (not allowed yet: they are shown it and asked when you make a job for it or start it)") .. (outcomes[it.name] and " | last run: " .. cut(outcomes[it.name], 200):gsub("%s+", " ") or "")
     end
-    return #all > 0 and text .. "\nScripts:\n" .. table.concat(all, "\n") or text
+    if #all > 0 then text = text .. "\nScripts:\n" .. table.concat(all, "\n") end
+    local more = {}
+    for _, it in ipairs(app.triggers()) do more[#more + 1] = it.name .. (it.title ~= it.name and ": " .. it.title or "") end
+    return #more > 0 and text .. "\nAlso there to run, like a script:\n" .. table.concat(more, "\n") or text
   end,
   tools = {
     { name = "job_add", about = "Schedule a reminder, or something you will do at a set time, once or repeatedly.",

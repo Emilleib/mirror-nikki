@@ -1,0 +1,208 @@
+//! The wardrobe: looks are kept, put on by a click, by the assistant and by Schedule, and none is ever lost.
+mod hand;
+use hand::Hand;
+use mirror_nikki::figure::looks::Kind;
+use mirror_nikki::figure::pictures::take_in;
+use mirror_nikki::modules::{Module, Store, find, pass};
+use mirror_nikki::panel::desk::Desk;
+use mirror_nikki::panel::theme::look;
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::Arc;
+
+fn picture(color: [u8; 3]) -> Vec<u8> {
+    let p = image::RgbImage::from_fn(300, 500, |x, y| image::Rgb(if (90..210).contains(&x) && y > 60 { color } else { [255; 3] }));
+    let mut png = Vec::new();
+    p.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    take_in(&png, true).unwrap().0
+}
+
+fn begin(name: &str, on: Value) -> Hand {
+    let mut h = Hand::new(name);
+    std::fs::create_dir_all(&h.folder).unwrap();
+    std::fs::write(h.folder.join("settings.json"), json!({"on": on, "tab": "wardrobe", "theme": "sky"}).to_string()).unwrap();
+    again(&mut h);
+    h
+}
+
+fn again(h: &mut Hand) {
+    h.desk = Desk::new(&h.folder, Arc::new(|| ()));
+    h.give(vec![]);
+}
+
+fn work(h: &mut Hand) {
+    h.desk.work();
+    h.give(vec![]);
+}
+
+fn theme(h: &Hand) -> String {
+    let settings: Value = serde_json::from_slice(&std::fs::read(h.folder.join("settings.json")).unwrap()).unwrap();
+    settings["theme"].as_str().unwrap().into()
+}
+
+fn write(h: &mut Hand, field: &str, text: &str) {
+    h.click(field);
+    h.write(text);
+}
+
+/// The module as the assistant has it, on the same files.
+fn module(data: &Path) -> Module {
+    let card = find(&data.join("modules")).0.into_iter().find(|c| c.id == "wardrobe").unwrap();
+    Module::start(card, Store::File(data.join("kept/wardrobe.json")), look("sky")).unwrap()
+}
+
+#[test]
+fn kept_and_worn() {
+    let mut h = begin("wardrobe", json!({"wardrobe": ""}));
+    assert!(h.sees("Nikki") && h.sees("To add one") && !h.sees("Keep"), "{:?}", h.texts());
+
+    // A look of one's own, kept with its colours and its cut.
+    h.desk.dress.looks.save_picture("idle", &picture([200, 40, 60])).unwrap();
+    h.desk.dress.looks.save_picture("talk", &picture([200, 40, 90])).unwrap();
+    work(&mut h);
+    assert!(h.sees("This look is not in the wardrobe yet."));
+    write(&mut h, "Name, such as Pajamas", "Red dress");
+    h.click("Keep");
+    assert!(!h.sees("not in the wardrobe yet") && h.sees("Red dress"), "{:?}", h.texts());
+    h.desk.dress.looks.cut(0.2).unwrap(); // later on: it belongs to the dress
+    work(&mut h);
+    assert!(!h.sees("not in the wardrobe yet"), "hiding more of it does not make it another look");
+
+    // Nikki, in other colours. What is on show goes back as it was.
+    h.click("Nikki");
+    work(&mut h);
+    assert_eq!((h.desk.dress.looks.kind(), h.desk.dress.looks.hidden()), (Kind::Nikki, 0.0));
+    h.desk.go("more");
+    h.give(vec![]);
+    h.click("Colours");
+    h.click("Dusk");
+    work(&mut h);
+    assert_eq!(theme(&h), "dusk");
+    h.desk.go("wardrobe");
+    h.give(vec![]);
+    h.click("Red dress");
+    work(&mut h);
+    assert_eq!((h.desk.dress.looks.kind(), h.desk.dress.looks.hidden(), theme(&h).as_str()), (Kind::Pictures, 0.2, "sky"));
+    assert!(h.desk.dress.looks.has("talk"));
+    h.click("Nikki");
+    work(&mut h);
+    assert_eq!(theme(&h), "dusk");
+
+    // One that nobody kept is not lost.
+    h.desk.dress.looks.save_model(include_str!("../assets/nikki.iki"), false).unwrap();
+    work(&mut h);
+    h.picture("wardrobe-unsaved");
+    h.click("Red dress");
+    work(&mut h);
+    assert!(h.sees("What was on show is now in the wardrobe as Unsaved look."), "{:?}", h.texts());
+    h.picture("wardrobe");
+    h.click("Unsaved look");
+    work(&mut h);
+    assert_eq!((h.desk.dress.looks.kind(), h.desk.dress.looks.has("idle")), (Kind::Model, false), "nothing of the last one stays");
+
+    // Its name, and one that is taken.
+    h.click("Rename or remove");
+    let field = h.seen.iter().rfind(|s| s.0 == "Unsaved look").unwrap().1.center(); // not the outfit itself
+    h.click_at(field);
+    h.key(egui::Key::End);
+    h.write(" 2");
+    h.click("Rename");
+    assert!(h.sees("Unsaved look 2"), "{:?}", h.texts());
+    h.picture("wardrobe-edit");
+    let m = module(&h.folder);
+    let call = |outfit: &str| m.run("wardrobe_wear", &json!({"outfit": outfit}));
+    assert!(m.now().unwrap().contains("On show now: Unsaved look 2\nOutfits: Nikki, Red dress, Unsaved look 2"), "{:?}", m.now());
+    assert!(call("Blue dress").err().unwrap().to_string().contains("There is: Nikki, Red dress, Unsaved look 2."));
+    assert!(!call("unsaved look").unwrap().changed, "its former name still finds it");
+    let done = call("red DRESS").unwrap();
+    assert_eq!(done.did.as_deref(), Some("Changed into Red dress"));
+    assert!(h.folder.join("look/idle.png").is_file());
+    m.undo(&done.undo.unwrap().what).unwrap();
+    assert!(h.folder.join("look/figure.iki").is_file() && !h.folder.join("look/idle.png").exists());
+
+    // Out of the wardrobe, but still on show.
+    h.reach("×");
+    let last = h.seen.iter().filter(|s| s.0 == "×").max_by(|a, b| a.1.min.y.total_cmp(&b.1.min.y)).unwrap().1.center();
+    h.click_at(last);
+    h.click("Remove?");
+    again(&mut h);
+    assert!(h.sees("not in the wardrobe yet") && !h.sees("Unsaved look 2"), "{:?}", h.texts());
+    assert_eq!(h.desk.dress.looks.kind(), Kind::Model);
+
+    // The same name again takes the place of the old one.
+    write(&mut h, "Name, such as Pajamas", "red dress");
+    h.click("Replace Red dress");
+    assert!(!h.sees("not in the wardrobe yet") && h.sees("red dress") && !h.sees("Red dress"), "{:?}", h.texts());
+}
+
+#[test]
+fn at_a_set_time() {
+    let mut h = begin("wardrobe-time", json!({"wardrobe": "", "schedule": ""}));
+    h.desk.dress.looks.save_picture("idle", &picture([30, 60, 200])).unwrap();
+    work(&mut h);
+    write(&mut h, "Name, such as Pajamas", "Pajamas");
+    h.click("Keep");
+    h.click("Nikki");
+    work(&mut h);
+    assert_eq!(h.desk.dress.looks.kind(), Kind::Nikki);
+    pass(6);
+    work(&mut h);
+    work(&mut h);
+
+    // Chosen on Schedule's page, without any model.
+    h.desk.go("schedule");
+    h.give(vec![]);
+    h.click("Remind me");
+    h.click("Run");
+    h.click("Choose…");
+    h.picture("wardrobe-choose");
+    assert!(h.sees("Wear Nikki") && h.sees("Wear Pajamas"), "{:?}", h.texts());
+    h.click("Wear Pajamas");
+    h.picture("wardrobe-schedule");
+    let time = { let c = mirror_nikki::modules::time_of_day(); let m = c[..2].parse::<u32>().unwrap() * 60 + c[3..].parse::<u32>().unwrap() + 2; format!("{:02}:{:02}", m / 60 % 24, m % 60) };
+    let field = h.seen.iter().find(|s| s.0.len() == 5 && s.0.as_bytes()[2] == b':').map(|s| s.0.clone()).unwrap_or_else(|| panic!("{:?}", h.texts()));
+    h.click(&field);
+    h.give(vec![egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND }]);
+    h.write(&time);
+    h.click("Add");
+    // It has another name by then.
+    h.desk.go("wardrobe");
+    h.give(vec![]);
+    h.click("Rename or remove");
+    let field = h.seen.iter().rfind(|s| s.0 == "Pajamas").unwrap().1.center();
+    h.click_at(field);
+    h.key(egui::Key::End);
+    h.write(" with stars");
+    h.click("Rename");
+    pass(180);
+    for _ in 0..4 {
+        work(&mut h);
+    }
+    assert_eq!(h.desk.dress.looks.kind(), Kind::Pictures, "{}", std::fs::read_to_string(h.folder.join("kept/schedule.json")).unwrap());
+    h.desk.go("schedule");
+    h.give(vec![]);
+    h.picture("wardrobe-ran");
+}
+
+/// How long it takes with a real model, where MODEL names one.
+#[test]
+fn quickly() {
+    let Ok(file) = std::env::var("MODEL") else { return };
+    let mut h = begin("wardrobe-quick", json!({"wardrobe": ""}));
+    let begun = std::time::Instant::now();
+    h.give(vec![]);
+    println!("page: {:?}", begun.elapsed());
+    h.desk.dress.looks.save_model(&std::fs::read_to_string(file).unwrap(), false).unwrap();
+    work(&mut h);
+    write(&mut h, "Name, such as Pajamas", "Rose");
+    let begun = std::time::Instant::now();
+    h.click("Keep");
+    println!("keep: {:?}", begun.elapsed());
+    for outfit in ["Nikki", "Rose"] {
+        let begun = std::time::Instant::now();
+        module(&h.folder).run("wardrobe_wear", &json!({"outfit": outfit})).unwrap();
+        println!("wear {outfit}: {:?}", begun.elapsed());
+    }
+    again(&mut h);
+    h.picture("wardrobe-real");
+}

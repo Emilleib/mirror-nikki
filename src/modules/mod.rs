@@ -2,9 +2,11 @@
 pub mod pings;
 pub mod program;
 pub mod scripts;
+pub mod wardrobe;
 
 use crate::modules::program::Trigger;
 use crate::modules::scripts::{Change, Scripts};
+use crate::modules::wardrobe::Wardrobe;
 use crate::chat::turn::{Done, Undo};
 use crate::Error;
 use crate::panel::theme::{Look, chevron, color};
@@ -21,10 +23,11 @@ const TIME: Duration = Duration::from_secs(1); // for one call into a module; th
 const MEMORY: usize = 64 << 20;
 const FILE: usize = 8 << 20;
 
-const BUILT_IN: [(&str, &str, &str); 3] = [
+const BUILT_IN: [(&str, &str, &str); 4] = [
     ("tasks", include_str!("../../modules/tasks/extra.json"), include_str!("../../modules/tasks/module.lua")),
     ("schedule", include_str!("../../modules/schedule/extra.json"), include_str!("../../modules/schedule/module.lua")),
     (pings::ID, include_str!("../../modules/pings/extra.json"), include_str!("../../modules/pings/module.lua")),
+    (wardrobe::ID, include_str!("../../modules/wardrobe/extra.json"), include_str!("../../modules/wardrobe/module.lua")),
 ];
 /// Names that are taken by the app itself.
 const PARTS: [&str; 8] = ["llm", "chat", "history", "voice", "listening", crate::notices::ID, crate::wake::ID, "more"];
@@ -769,6 +772,7 @@ pub struct Module {
     look: Rc<Cell<Look>>,
     pub error: Option<String>,
     pub scripts: Option<Rc<Scripts>>,
+    pub wardrobe: Option<Rc<Wardrobe>>,
 }
 
 impl Module {
@@ -799,7 +803,15 @@ impl Module {
             Store::File(path) if card.id == pings::ID && !card.own => path.ancestors().nth(2).map(pings::Pings::new),
             _ => None,
         };
+        let wardrobe = match &store {
+            Store::File(path) if card.id == wardrobe::ID && !card.own => path.ancestors().nth(2).map(|data| Rc::new(Wardrobe::new(data))),
+            _ => None,
+        };
+        let look = Rc::new(Cell::new(look));
         let app = app(&lua, store, writes.clone())?;
+        if let Some(wardrobe) = &wardrobe {
+            app.set("wardrobe", lend_wardrobe(&lua, wardrobe.clone(), look.clone(), until.clone())?)?;
+        }
         if let Some(pings) = pings {
             app.set("pings", lend_pings(&lua, Rc::new(pings))?)?;
         }
@@ -812,7 +824,7 @@ impl Module {
         until.set(None);
         let given = given.map_err(|e| plain(&e))?;
         let page = given.get::<Option<Function>>("page").map_err(|_| "page must be a function")?;
-        let module = Module { card, lua, given, page, until, writes, look: Rc::new(Cell::new(look)), error: None, scripts };
+        let module = Module { card, lua, given, page, until, writes, look, error: None, scripts, wardrobe };
         for name in ["undo", "due", "ended", "plan"] {
             module.given.get::<Option<Function>>(name).map_err(|_| format!("{name} must be a function"))?;
         }
@@ -1022,6 +1034,69 @@ fn lend(lua: &Lua, scripts: Rc<Scripts>) -> mlua::Result<Table> {
     lent.set("allow", lua.create_function(move |_, (name, text): (String, String)| s.allow(&name, Some(&text)).map_err(wrong))?)?;
     lent.set("open", lua.create_function(move |_, ()| scripts.open().map_err(wrong))?)?;
     Ok(lent)
+}
+
+/// What Wardrobe does with the looks. Copying and drawing them does not count as the module's own time.
+fn lend_wardrobe(lua: &Lua, wardrobe: Rc<Wardrobe>, look: Rc<Cell<Look>>, until: Rc<Cell<Option<Instant>>>) -> mlua::Result<Table> {
+    let lent = lua.create_table()?;
+    let outfit = |lua: &Lua, it: wardrobe::Outfit| {
+        let given = lua.create_table_from([("id", it.id), ("name", it.name)])?;
+        given.set("worn", it.worn)?;
+        Ok::<_, mlua::Error>(given)
+    };
+    let patient = move || until.set(until.get().map(|_| Instant::now() + TIME));
+    let (w, more) = (wardrobe.clone(), patient.clone());
+    lent.set("list", lua.create_function(move |lua, ()| {
+        let all = w.list().map_err(wrong);
+        more();
+        all?.into_iter().map(|it| outfit(lua, it)).collect::<mlua::Result<Vec<_>>>()
+    })?)?;
+    let w = wardrobe.clone();
+    lent.set("find", lua.create_function(move |lua, name: String| outfit(lua, w.find(&name).map_err(wrong)?))?)?;
+    let (w, more) = (wardrobe.clone(), patient.clone());
+    lent.set("keep", lua.create_function(move |_, (name, instead): (String, Option<String>)| {
+        let kept = w.keep(&name, instead.as_deref()).map_err(wrong);
+        more();
+        kept
+    })?)?;
+    let (w, more) = (wardrobe.clone(), patient.clone());
+    lent.set("wear", lua.create_function(move |_, id: String| {
+        let worn = w.wear(&id).map_err(wrong);
+        more();
+        worn
+    })?)?;
+    let w = wardrobe.clone();
+    lent.set("rename", lua.create_function(move |_, (id, name): (String, String)| w.rename(&id, &name).map_err(wrong))?)?;
+    let w = wardrobe.clone();
+    lent.set("remove", lua.create_function(move |_, id: String| w.remove(&id).map_err(wrong))?)?;
+    lent.set("tile", lua.create_function(move |_, (id, name, worn): (String, String, bool)| {
+        let file = wardrobe.picture(&id);
+        let given = here(|ui| tile(ui, &file, &name, worn, &look.get()));
+        patient();
+        given
+    })?)?;
+    Ok(lent)
+}
+
+/// An outfit with its name under it. Whether it was pressed.
+fn tile(ui: &mut Ui, file: &Path, name: &str, worn: bool, look: &Look) -> bool {
+    let (place, given) = ui.allocate_exact_size(vec2(120.0, 176.0), Sense::click());
+    let given = given.on_hover_cursor(egui::CursorIcon::PointingHand);
+    given.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, worn, name));
+    if !ui.is_rect_visible(place) {
+        return false;
+    }
+    let edge = if worn { Stroke::new(2.0, color(look.accent)) } else { Stroke::new(1.0, color(if given.hovered() || given.has_focus() { look.text } else { look.line })) };
+    ui.painter().rect(place, 0.0, color(look.input), edge, egui::StrokeKind::Inside);
+    let mark = std::fs::metadata(file).map(|m| crate::system::mark(&m).iter().fold(0usize, |all, n| all.wrapping_mul(31).wrapping_add(*n as usize))).unwrap_or(0);
+    let inside = egui::Rect::from_min_max(place.min + vec2(6.0, 6.0), place.max - vec2(6.0, 28.0));
+    crate::panel::dress::picture(ui, Id::new(("outfit", file)), mark, inside, || std::sync::Arc::new(image::open(file).map_or_else(|_| egui::ColorImage::filled([1, 1], egui::Color32::TRANSPARENT), |p| {
+        let p = p.into_rgba8();
+        egui::ColorImage::from_rgba_unmultiplied([p.width() as usize, p.height() as usize], &p)
+    })));
+    let text = RichText::new(name).small().color(color(if worn { look.text } else { look.muted }));
+    ui.put(egui::Rect::from_min_max(pos2(place.min.x + 4.0, place.max.y - 24.0), place.max - vec2(4.0, 4.0)), egui::Label::new(text).truncate().selectable(false));
+    given.clicked()
 }
 
 /// What Pings takes from other programs.
