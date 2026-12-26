@@ -54,6 +54,8 @@ In more detail:
   with the three takes. The limit is set for each phrase by how far ordinary speech is from it. `assets/wake/wake.bin` holds the network,
   the statistics and that speech, as numbers; `assets/wake/LICENSE` says where they are from. Do not add openWakeWord's own wake words or
   its feature sets: they are not for commercial use.
+- After the phrase, whoever goes on talking is recorded in one piece. After a second of silence a short word asks for the question (`Gate` in
+  `sound/mod.rs`): it is made ready at once, said only then, and `record` leaves out all that comes in while it is said and 250 ms after.
 - Only numbers of the three takes are kept (`kept/wake.json`), never sound. The microphone is closed while a reply is made or said and when
   the part is off. Once the phrase is heard, the open microphone goes over to `record()` with the last half second, so that a question
   said in one go with the phrase arrives whole.

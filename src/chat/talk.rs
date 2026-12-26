@@ -355,11 +355,13 @@ impl Talk {
             return;
         }
         self.stop();
+        // By the wake word they may not be looking at the screen. With the button or the keys they know.
+        let hail = if open.is_some() && self.audible() { Some(self.speaker().hold(ask::hail().into())) } else { None };
         let end = Arc::new(AtomicBool::new(false));
         let (tell, news) = channel();
         let (service, wake, over) = (self.part(EARS), self.wake.clone(), end.clone());
         std::thread::spawn(move || {
-            let ear = match record(open, &over) {
+            let ear = match record(open, hail, &over) {
                 Err(err) => Ear::Failed(err.to_string()),
                 Ok(None) => Ear::Nothing,
                 Ok(Some(sound)) => {
@@ -382,11 +384,15 @@ impl Talk {
         if sentences.is_empty() || !self.audible() {
             return;
         }
-        let speaker = self.speaker.get_or_insert_with(|| {
+        let speaker = self.speaker();
+        sentences.into_iter().for_each(|s| speaker.say(s));
+    }
+
+    fn speaker(&mut self) -> &Speaker {
+        self.speaker.get_or_insert_with(|| {
             let (service, voice) = (part(&self.choice, &self.keys, VOICE), self.choice.voice.voice.clone());
             Speaker::new(Box::new(move |text| service.speak(text, &voice)), self.wake.clone())
-        });
-        sentences.into_iter().for_each(|s| speaker.say(s));
+        })
     }
 
     fn who(&self) -> Who {

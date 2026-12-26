@@ -14,7 +14,7 @@ fn said_and_heard() {
         return;
     }
     // It ends by itself after silence.
-    let ears = std::thread::spawn(|| (record(None, &AtomicBool::new(false)).unwrap(), Instant::now()));
+    let ears = std::thread::spawn(|| (record(None, None, &AtomicBool::new(false)).unwrap(), Instant::now()));
     std::thread::sleep(Duration::from_millis(500));
     let mut open = 0;
     let begun = Instant::now();
@@ -40,7 +40,7 @@ fn said_and_heard() {
 
     // Silence is nothing.
     let over = Arc::new(AtomicBool::new(false));
-    let (end, ears) = (over.clone(), std::thread::spawn(move || record(None, &over).unwrap()));
+    let (end, ears) = (over.clone(), std::thread::spawn(move || record(None, None, &over).unwrap()));
     std::thread::sleep(Duration::from_millis(500));
     end.store(true, std::sync::atomic::Ordering::Relaxed);
     assert!(ears.join().unwrap().is_none());

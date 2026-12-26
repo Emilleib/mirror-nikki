@@ -449,7 +449,15 @@ fn rehearsal() {
         h.click("Look for modules again");
         h.reach("Modules");
     }
+    h.reach(&title);
     h.click(&title);
+    for _ in 0..200 { // the list may be longer than the window
+        if h.texts().iter().any(|t| t.starts_with("It can:")) {
+            break;
+        }
+        h.turn(-60.0);
+        std::thread::sleep(Duration::from_millis(20));
+    }
     h.wait("It can:");
     h.reach("Modules");
     h.click("Chat");

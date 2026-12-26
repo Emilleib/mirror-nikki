@@ -11,7 +11,7 @@ mod device;
 
 use crate::Error;
 use crate::chat::service::Wake;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::{Relaxed, SeqCst}};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -105,36 +105,84 @@ struct State {
     trouble: Mutex<Option<String>>,
 }
 
+/// A word that is made ready at once, but waits to be said: a "Yes?" for whoever says the wake word and then pauses. The microphone
+/// is open meanwhile, so whoever records decides, and leaves out what is recorded while it is said.
+#[derive(Default)]
+pub struct Gate(AtomicU8);
+
+const HELD: u8 = 0;
+const GO: u8 = 1; // may be said
+const SAID: u8 = 2; // is being said
+const OVER: u8 = 3;
+const NO: u8 = 4;
+
+impl Gate {
+    fn turn(&self, from: u8, to: u8) -> bool {
+        self.0.compare_exchange(from, to, SeqCst, SeqCst).is_ok()
+    }
+
+    /// They talk already: it stays unsaid. False if it is too late for that.
+    fn unsaid(&self) -> bool {
+        self.turn(HELD, NO) || self.turn(GO, NO) || self.is(NO)
+    }
+
+    fn is(&self, state: u8) -> bool {
+        self.0.load(SeqCst) == state
+    }
+
+    /// Not, or no longer.
+    pub fn shut(&self) {
+        self.0.store(NO, SeqCst);
+    }
+}
+
+struct Order {
+    batch: u64,
+    text: String,
+    gate: Option<Arc<Gate>>,
+}
+
 /// Says sentences one after the other. The next one is made while one is said.
 pub struct Speaker {
     state: Arc<State>,
-    text: Sender<(u64, String)>,
+    text: Sender<Order>,
 }
 
 impl Speaker {
     pub fn new(voice: Voice, wake: Wake) -> Self {
         let state = Arc::new(State::default());
-        let (text, texts) = channel::<(u64, String)>();
-        let (made, clips) = sync_channel::<(u64, Result<Clip, String>)>(0);
+        let (text, texts) = channel::<Order>();
+        let (made, clips) = sync_channel::<(Order, Result<Clip, String>)>(0);
         let mine = state.clone();
-        std::thread::spawn(move || for (batch, text) in texts {
-            if batch == mine.batch.load(Relaxed) {
-                let clip = voice(&text).and_then(|w| Clip::read(&w)).map_err(|e| e.to_string());
-                if made.send((batch, clip)).is_err() {
+        std::thread::spawn(move || for order in texts {
+            if order.batch == mine.batch.load(Relaxed) {
+                let clip = voice(&order.text).and_then(|w| Clip::read(&w)).map_err(|e| e.to_string());
+                if made.send((order, clip)).is_err() {
                     return;
                 }
             }
         });
         let mine = state.clone();
-        std::thread::spawn(move || for (batch, clip) in clips {
+        std::thread::spawn(move || for (Order { batch, gate, .. }, clip) in clips {
+            while gate.as_ref().is_some_and(|g| g.is(HELD)) && batch == mine.batch.load(Relaxed) {
+                std::thread::sleep(LOOK);
+            }
             if batch != mine.batch.load(Relaxed) {
+                continue;
+            }
+            if clip.is_ok() && gate.as_ref().is_some_and(|g| !g.turn(GO, SAID)) {
+                mine.waiting.fetch_sub(1, Relaxed);
+                wake();
                 continue;
             }
             let said = clip.map_err(Error::from).and_then(|clip| play(clip, |mouth| {
                 mine.mouth.store(mouth.to_bits(), Relaxed);
-                batch == mine.batch.load(Relaxed)
+                batch == mine.batch.load(Relaxed) && gate.as_ref().is_none_or(|g| g.is(SAID))
             }));
             mine.mouth.store(0, Relaxed);
+            if let Some(gate) = gate {
+                gate.turn(SAID, OVER);
+            }
             if batch != mine.batch.load(Relaxed) {
                 continue;
             }
@@ -152,8 +200,19 @@ impl Speaker {
     }
 
     pub fn say(&self, text: String) {
+        self.order(text, None);
+    }
+
+    /// Makes it ready, and says it once the gate opens, if it does.
+    pub fn hold(&self, text: String) -> Arc<Gate> {
+        let gate = Arc::new(Gate::default());
+        self.order(text, Some(gate.clone()));
+        gate
+    }
+
+    fn order(&self, text: String, gate: Option<Arc<Gate>>) {
         self.state.waiting.fetch_add(1, Relaxed);
-        let _ = self.text.send((self.state.batch.load(Relaxed), text));
+        let _ = self.text.send(Order { batch: self.state.batch.load(Relaxed), text, gate });
     }
 
     pub fn stop(&self) {
@@ -237,23 +296,52 @@ impl Open {
     }
 }
 
+const PAUSE: Duration = Duration::from_secs(1); // after the wake word, until she asks for the question
+const ECHO: Duration = Duration::from_millis(250); // her voice is still in the room, and in the wires
+
 /// Records until `end` is set or they fall silent. None if nothing was said. A microphone that is `open` already came by the
-/// wake word: then nobody presses the button again, so it does not wait long for the first word.
-pub fn record(open: Option<Open>, end: &AtomicBool) -> Result<Option<Vec<i16>>, Error> {
-    // The last sound of the phrase is not yet a question.
-    let (patience, deaf) = if open.is_some() { (Duration::from_secs(6), Duration::from_millis(250)) } else { (LONGEST, Duration::ZERO) };
+/// wake word: then nobody presses the button again, so it does not wait long for the first word. `hail` is said if they pause.
+pub fn record(open: Option<Open>, hail: Option<Arc<Gate>>, end: &AtomicBool) -> Result<Option<Vec<i16>>, Error> {
+    let woken = open.is_some();
     let mut open = open.map_or_else(Open::start, Ok)?;
-    let mut samples = std::mem::take(&mut open.before);
-    let begun = Instant::now();
+    let before = std::mem::take(&mut open.before);
+    let given = gather(|wait| open.next(wait), before, woken, hail.as_deref(), end);
+    if let Some(hail) = hail {
+        hail.shut();
+    }
+    given
+}
+
+fn gather(mut next: impl FnMut(Duration) -> Result<Option<Vec<i16>>, Error>, mut samples: Vec<i16>, woken: bool, hail: Option<&Gate>, end: &AtomicBool) -> Result<Option<Vec<i16>>, Error> {
+    // The last sound of the phrase is not yet a question.
+    let (patience, mut deaf) = if woken { (Duration::from_secs(6), Duration::from_millis(250)) } else { (LONGEST, Duration::ZERO) };
+    let (mut begun, mut hailed) = (Instant::now(), false);
     let (mut heard, mut quiet) = (false, Instant::now());
     while !end.load(Relaxed) && begun.elapsed() < if heard { LONGEST } else { patience } && !(heard && quiet.elapsed() > SILENCE) {
-        if let Some(new) = open.next(Duration::from_millis(100))? {
-            if level(&new) > LOUD && begun.elapsed() >= deaf {
-                heard = true;
-                quiet = Instant::now();
+        let new = next(Duration::from_millis(100))?;
+        if let Some(hail) = hail.filter(|_| !hailed) {
+            if hail.is(SAID) || hail.is(OVER) { // none of that is theirs; what counts begins after it
+                samples.clear();
+                (begun, quiet, heard, deaf) = (Instant::now(), Instant::now(), false, ECHO);
+                hailed = hail.is(OVER);
+                continue;
             }
-            samples.extend(new);
+            if begun.elapsed() > PAUSE && !heard {
+                hail.turn(HELD, GO);
+            }
         }
+        let Some(new) = new else { continue };
+        if begun.elapsed() < deaf && hailed {
+            continue;
+        }
+        if level(&new) > LOUD && begun.elapsed() >= deaf {
+            if !heard && !hailed && hail.is_some_and(|h| !h.unsaid()) {
+                continue; // she has begun this very moment
+            }
+            heard = true;
+            quiet = Instant::now();
+        }
+        samples.extend(new);
     }
     Ok(heard.then_some(samples))
 }
@@ -325,6 +413,84 @@ mod tests {
             let _ = Clip::read(&bytes[..long]);
         }
         assert!(Clip::read(b"ID3 an mp3, not a wav").is_err());
+    }
+
+    /// A microphone that hears: `loud(seconds, gate)` says how loud, a number that marks who it is.
+    fn hears(hail: Option<&Gate>, loud: impl Fn(f32, Option<&Gate>) -> i16) -> (Option<Vec<i16>>, f32) {
+        let begun = Instant::now();
+        let next = |_| {
+            std::thread::sleep(Duration::from_millis(30));
+            Ok(Some(vec![loud(begun.elapsed().as_secs_f32(), hail); 480]))
+        };
+        let given = gather(next, vec![7; 100], true, hail, &AtomicBool::new(false)).unwrap();
+        (given, begun.elapsed().as_secs_f32())
+    }
+
+    const THEY: i16 = 3000;
+    const SHE: i16 = 5000;
+
+    /// The one who speaks, without sound: says it for `long` once it may.
+    fn speaks(gate: &Gate, ready: f32, long: f32) -> Option<f32> {
+        let begun = Instant::now();
+        std::thread::sleep(Duration::from_secs_f32(ready));
+        while gate.is(HELD) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let at = begun.elapsed().as_secs_f32();
+        gate.turn(GO, SAID).then(|| {
+            std::thread::sleep(Duration::from_secs_f32(long));
+            gate.turn(SAID, OVER);
+            at
+        })
+    }
+
+    #[test]
+    fn a_word_only_for_who_pauses() {
+        std::thread::scope(|s| {
+            s.spawn(|| { // in one breath: nothing is said, and nothing is lost
+                let gate = Gate::default();
+                let (heard, said) = std::thread::scope(|s| { let she = s.spawn(|| speaks(&gate, 0.1, 0.4)); (hears(Some(&gate), |t, _| if t < 2.0 { THEY } else { 0 }), she.join().unwrap()) });
+                let sound = heard.0.unwrap();
+                assert!(said.is_none() && sound[..100] == [7; 100] && sound.iter().filter(|x| **x == THEY).count() > 26_000);
+            });
+            s.spawn(|| { // a pause: she speaks after a second, and of her voice and its echo nothing is kept
+                let gate = Gate::default();
+                let over = Mutex::new(None::<Instant>);
+                let loud = |_: f32, g: Option<&Gate>| {
+                    let since = if g.unwrap().is(OVER) { over.lock().unwrap().get_or_insert_with(Instant::now).elapsed().as_secs_f32() } else { -1.0 };
+                    if g.unwrap().is(SAID) || (0.0..0.15).contains(&since) { SHE } else if (3.0..4.0).contains(&since) { THEY } else { 0 }
+                };
+                let (heard, said) = std::thread::scope(|s| { let she = s.spawn(|| speaks(&gate, 0.1, 0.5)); (hears(Some(&gate), loud), she.join().unwrap()) });
+                let sound = heard.0.unwrap();
+                assert!((0.95..1.3).contains(&said.unwrap()), "{said:?}");
+                assert!(!sound.contains(&SHE) && !sound.contains(&7) && sound.iter().filter(|x| **x == THEY).count() > 13_000);
+            });
+            s.spawn(|| { // her voice was slow to come, and they went on meanwhile
+                let gate = Gate::default();
+                let (heard, said) = std::thread::scope(|s| { let she = s.spawn(|| speaks(&gate, 1.8, 0.4)); (hears(Some(&gate), |t, _| if (1.4..2.4).contains(&t) { THEY } else { 0 }), she.join().unwrap()) });
+                assert!(said.is_none() && heard.0.is_some());
+            });
+            s.spawn(|| { // asked, and nothing comes: it gives up by itself
+                let gate = Gate::default();
+                let (heard, _) = std::thread::scope(|s| { let she = s.spawn(|| speaks(&gate, 0.1, 0.4)); (hears(Some(&gate), |_, _| 0), she.join().unwrap()) });
+                assert!(heard.0.is_none() && (7.0..8.2).contains(&heard.1), "{}", heard.1);
+            });
+            s.spawn(|| assert!((5.9..6.4).contains(&hears(None, |_, _| 0).1))); // without a voice, as before
+        });
+    }
+
+    #[test]
+    fn a_word_that_stays_unsaid() {
+        let speaker = Speaker::new(Box::new(|_| Ok(wav(&[0; 1600]))), Arc::new(|| ()));
+        let gate = speaker.hold("Yes?".into());
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(speaker.busy() && gate.unsaid());
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(!speaker.busy() && speaker.trouble().is_none());
+        let gate = speaker.hold("Yes?".into());
+        speaker.stop();
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(!speaker.busy() && gate.is(HELD));
     }
 
     #[test]

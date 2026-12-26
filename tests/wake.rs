@@ -122,6 +122,38 @@ fn said_and_woken() {
     said.join().unwrap();
     h.until("it gave up", |h| !h.desk.talk.is_listening());
     assert_eq!((h.desk.talk.ear().as_str(), service.heard.lock().unwrap().len()), ("I heard nothing", 2));
+    // The same with a voice: she asks for the question, and does not take her own word for it. The sound is letters, as the service sends text.
+    let yes = "RIFF    WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0    \x02\0\x10\0data\x7f\x7f\x7f\x7f".to_string() + &(0..4800).map(|i| if i / 10 % 2 == 0 { "\0\x30" } else { "\0\0" }).collect::<String>();
+    let service = pretend(vec![(200, yes.clone()), (200, json!({"text": "What is next?"}).to_string()), say("Rope."), (200, yes)]);
+    std::fs::write(h.folder.join("llm.json"), json!({"url": service.url, "model": "pretend", "ears": {"model": "keen"}, "voice": {"model": "clear", "voice": "x"}}).to_string()).unwrap();
+    std::fs::write(h.folder.join("settings.json"), json!({"on": {"llm": "", "chat": "", "listening": "", "wake": "", "voice": ""}, "tab": "chat"}).to_string()).unwrap();
+    h.desk = Desk::new(&h.folder, Arc::new(|| ()));
+    h.give(vec![]);
+    std::thread::sleep(Duration::from_millis(700));
+    let sound = read("t1");
+    let said = std::thread::spawn(move || play(Clip { channels: 1, rate: 16_000, samples: sound }, |_| true).unwrap());
+    h.until("it woke with a voice", |h| h.desk.talk.is_listening());
+    let woke = Instant::now();
+    h.until("she says a word", |h| h.desk.talk.mouth() > 0.1);
+    println!("her word came {:.2} s after waking", woke.elapsed().as_secs_f32());
+    assert!((0.9..1.8).contains(&woke.elapsed().as_secs_f32()));
+    said.join().unwrap();
+    h.until("she is done", |h| h.desk.talk.mouth() == 0.0);
+    std::thread::sleep(Duration::from_millis(900));
+    let question: Vec<i16> = (0..12_000).map(|i| ((i as f32 * 0.35).sin() * 9000.0) as i16).collect();
+    out_loud(question);
+    h.wait("Rope.");
+    let heard = service.heard.lock().unwrap();
+    let all = String::from_utf8_lossy(&heard[0].raw).into_owned();
+    assert!(["Yes?", "I'm listening.", "Go ahead."].iter().any(|w| all.contains(w)), "{all}");
+    let raw = &heard[1].raw;
+    let at = raw.windows(4).position(|w| w == b"RIFF").unwrap();
+    let sent = Clip::read(&raw[at..]).unwrap().samples;
+    let loud: Vec<usize> = sent.chunks(160).enumerate().filter(|(_, c)| c.iter().any(|x| x.abs() > 2500)).map(|(i, _)| i).collect();
+    println!("sent {:.2} s, of it {:.2} s loud, from {:.2} s on", sent.len() as f32 / 16_000.0, loud.len() as f32 / 100.0, loud[0] as f32 / 100.0);
+    assert!((65..90).contains(&loud.len()) && loud[loud.len() - 1] - loud[0] < 90 && loud[0] > 30, "only the question, nothing of hers");
+    drop(heard);
+    h.until("she has answered", |h| h.desk.talk.rests());
     // It forgets.
     h.click("Wake word");
     h.click("Forget it");

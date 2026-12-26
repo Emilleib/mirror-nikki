@@ -234,6 +234,11 @@ pub fn reminder(text: &str) -> String {
     vary(&["Don't forget: {}", "Just a reminder: {}", "It's time: {}", "You wanted me to remind you: {}"]).replace("{}", text)
 }
 
+/// To someone who said the wake word and nothing more.
+pub fn hail() -> &'static str {
+    vary(&["Yes?", "I'm listening.", "Go ahead."])
+}
+
 /// When something was done and there is nothing else to say.
 pub fn done() -> &'static str {
     vary(&["All done.", "Okay, that's done.", "It's done."])
