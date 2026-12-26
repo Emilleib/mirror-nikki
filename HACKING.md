@@ -80,8 +80,8 @@ In more detail:
   folder's `pings/`, and reads the names that are expected from `kept/pings.json`; the module does the rest. A ping's words are another
   program's: the assistant is given them only in a turn that asks before it acts. Only the app's own Pings gets `app.pings`.
 - Wardrobe (`modules/wardrobe.rs`, `modules/wardrobe/`): each outfit is a folder in the data folder's `wardrobe/`, laid out like `look/`, and is
-  copied over that one when it is put on. An outfit is known by the hash of its pictures and model; what is hidden and the colours go back
-  into it when another is put on. A look that is in no outfit is kept first, so changing never loses one. Schedule starts them as `Wear NAME`,
+  copied over that one when it is put on. An outfit is known by the hash of its pictures and model; its colours go back into
+  it when another is put on. What is hidden from below is one value in `look/look.json` for every look, and no part of an outfit. A look that is in no outfit is kept first, so changing never loses one. Schedule starts them as `Wear NAME`,
   without a model. What is removed last stays in `wardrobe/removed/`, for Undo; Nikki, who has no files, is only marked as not wanted.
   Only the app's own Wardrobe gets `app.wardrobe`.
 - What can grow long is searched, folded or scrolled: More shows a line for each module and the rest when it is opened. What a program may do

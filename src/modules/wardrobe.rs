@@ -1,5 +1,5 @@
 //! The wardrobe: whole looks that were kept, each a folder like the one of the look that is on show (`figure/looks.rs`), with its name and
-//! colours beside it. To wear one is to copy it over that one; a look that was not kept yet is kept first, so none is lost.
+//! colours beside it. How much is hidden from below is one value for all of them, and stays with the look on show. To wear one is to copy it over that one; a look that was not kept yet is kept first, so none is lost.
 use crate::Error;
 use crate::figure::looks::{Looks, MODEL};
 use crate::figure::pictures::PARTS;
@@ -172,7 +172,7 @@ impl Wardrobe {
         let _ = std::fs::remove_dir_all(&new);
         std::fs::create_dir_all(&new)?;
         let made = || -> Result<(), Error> {
-            for file in files().chain(["look.json".into()]).filter(|f| self.look().join(f).is_file()) {
+            for file in files().filter(|f| self.look().join(f).is_file()) {
                 copy(&self.look().join(&file), &new.join(&file))?;
             }
             small(&new)?;
@@ -195,9 +195,6 @@ impl Wardrobe {
             Some(now) => {
                 let mut old = self.note(&now).unwrap_or_default();
                 old.colours = self.colours();
-                if self.look().join("look.json").is_file() && now != NIKKI {
-                    copy(&self.look().join("look.json"), &self.at(&now).join("look.json"))?;
-                }
                 self.write(&now, &old)?;
                 (Some(now), None)
             }
@@ -210,7 +207,7 @@ impl Wardrobe {
         };
         let look = self.look();
         std::fs::create_dir_all(&look)?;
-        for file in files().chain(["look.json".into()]) {
+        for file in files() {
             let from = self.at(id).join(&file);
             if id != NIKKI && from.is_file() {
                 copy(&from, &look.join(&file))?;

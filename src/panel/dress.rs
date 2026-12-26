@@ -220,7 +220,7 @@ impl Dress {
                 }
                 News::Model(done) => {
                     self.busy = false;
-                    let done = done.map_err(Error::from).and_then(|text| self.looks.save_model(&text, false)).map(|()| String::new());
+                    let done = done.map_err(Error::from).and_then(|text| self.looks.save_model(&text)).map(|()| String::new());
                     self.tell(done);
                 }
                 News::Thumbs(stamp, all) => self.thumbs = (Some(stamp), all),
@@ -236,7 +236,7 @@ impl Dress {
                         Err(why) => format!("That did not work: {why}"),
                         Ok((None, report)) => format!("No model was made. {report}"),
                         Ok((Some(_), _)) if stamp != self.looks.stamp => "The look was changed meanwhile, so it was left as it is. The model is in the folder rigging/work/iki-char of the app's data.".into(),
-                        Ok((Some(text), report)) => match self.looks.save_model(&text, true) {
+                        Ok((Some(text), report)) => match self.looks.save_model(&text) {
                             Ok(()) => format!("This is the moving one. If you like the pictures better, go back to them. {report}"),
                             Err(err) => err.to_string(),
                         },
@@ -329,7 +329,7 @@ impl Dress {
         if let Some((fine, text)) = &self.said {
             ui.add(small(text, if *fine { look.text } else { look.danger }));
         }
-        if matches!(kind, Kind::Pictures | Kind::Model) {
+        if kind != Kind::Given {
             let mut share = self.cut.unwrap_or(self.looks.hidden() * 100.0);
             let given = ui.horizontal(|ui| {
                 ui.label("Hide from below");

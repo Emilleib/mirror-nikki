@@ -166,7 +166,7 @@ fn rigging() {
 fn rigged_for_real() {
     let Ok(file) = std::env::var("RIGGED") else { return };
     let mut h = Hand::new("rigged");
-    h.desk.dress.looks.save_model(&std::fs::read_to_string(file).unwrap(), false).unwrap();
+    h.desk.dress.looks.save_model(&std::fs::read_to_string(file).unwrap()).unwrap();
     let mut shown = h.desk.dress.looks.read(640.0, Chance(3)).unwrap();
     let (w, t) = (420, 640);
     h.pixels = vec![0; w * t];

@@ -66,7 +66,7 @@ pub enum Kind {
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 struct Kept {
-    cut: f64, // the share of the height, from below, that is not shown
+    cut: f64, // the share of the height, from below, that is not shown: one for every look, whatever is put on
 }
 
 pub struct Looks {
@@ -120,7 +120,7 @@ impl Looks {
                 let files = PARTS.iter().filter(|p| self.has(p.0)).map(|p| Ok((p.0, std::fs::read(self.picture(p.0))?))).collect::<Result<_, Error>>()?;
                 Ok(Shown::Pictures(Box::new(Pictures::read(files, tall, self.kept.cut, chance)?)))
             }
-            _ => nikki(tall, chance),
+            _ => nikki(tall, self.kept.cut, chance),
         }
     }
 
@@ -179,7 +179,6 @@ impl Looks {
         for part in &others {
             self.drop(&format!("{part}.png"))?;
         }
-        self.cut(0.0)?;
         Ok(if others.is_empty() { "" } else { "The other pictures had another shape than this one, so they were taken out." }.into())
     }
 
@@ -187,11 +186,10 @@ impl Looks {
         self.drop(&format!("{part}.png"))
     }
 
-    /// Keeps a model that can be drawn. `same`: made from the pictures that are here, so what is cut off stays cut off.
-    pub fn save_model(&mut self, text: &str, same: bool) -> Result<(), Error> {
+    /// Keeps a model that can be drawn.
+    pub fn save_model(&mut self, text: &str) -> Result<(), Error> {
         Figure::read(text, Some(64.0), 0.0, Chance(1)).map_err(|e| format!("That model cannot be shown: {e}"))?;
-        self.write(MODEL, text.as_bytes())?;
-        if same { Ok(()) } else { self.cut(0.0) }
+        self.write(MODEL, text.as_bytes())
     }
 
     /// Back to the pictures under the model.
@@ -203,8 +201,7 @@ impl Looks {
     pub fn reset(&mut self) -> Result<(), Error> {
         self.given = None;
         self.drop(MODEL)?;
-        PARTS.iter().try_for_each(|p| self.drop(&format!("{}.png", p.0)))?;
-        self.cut(0.0)
+        PARTS.iter().try_for_each(|p| self.drop(&format!("{}.png", p.0)))
     }
 
     pub fn hidden(&self) -> f64 {
@@ -223,6 +220,6 @@ impl Looks {
     }
 }
 
-pub fn nikki(tall: f64, chance: Chance) -> Result<Shown, Error> {
-    Ok(Shown::Rig(Box::new(Figure::read(NIKKI, Some(tall), 0.0, chance)?)))
+pub fn nikki(tall: f64, cut: f64, chance: Chance) -> Result<Shown, Error> {
+    Ok(Shown::Rig(Box::new(Figure::read(NIKKI, Some(tall), cut, chance)?)))
 }

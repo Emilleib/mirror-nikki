@@ -246,7 +246,7 @@ fn read(desk: &Desk, area: Area, density: f64) -> Result<Shown, Error> {
 fn read_or_nikki(desk: &mut Desk, area: Area, density: f64) -> Result<Shown, Error> {
     read(desk, area, density).or_else(|err| {
         desk.dress.failed(&err);
-        nikki(area.height as f64 * SHARE * density, Chance(1))
+        nikki(area.height as f64 * SHARE * density, 0.0, Chance(1))
     })
 }
 

@@ -64,7 +64,7 @@ fn kept_and_worn() {
     let mut h = begin("wardrobe", json!({"wardrobe": ""}));
     assert!(h.sees("Nikki") && h.sees("To add one") && !h.sees("Keep"), "{:?}", h.texts());
 
-    // A look of one's own, kept with its colours and its cut.
+    // A look of one's own, kept with its colours.
     h.desk.dress.looks.save_picture("idle", &picture([200, 40, 60])).unwrap();
     h.desk.dress.looks.save_picture("talk", &picture([200, 40, 90])).unwrap();
     work(&mut h);
@@ -72,14 +72,15 @@ fn kept_and_worn() {
     write(&mut h, "Name, such as Pajamas", "Red dress");
     h.click("Keep");
     assert!(!h.sees("not in the wardrobe yet") && h.sees("Red dress"), "{:?}", h.texts());
-    h.desk.dress.looks.cut(0.2).unwrap(); // later on: it belongs to the dress
+    h.desk.dress.looks.cut(0.2).unwrap(); // later on: the same for every outfit
     work(&mut h);
     assert!(!h.sees("not in the wardrobe yet"), "hiding more of it does not make it another look");
 
     // Nikki, in other colours. What is on show goes back as it was.
     h.click("Nikki");
     work(&mut h);
-    assert_eq!((h.desk.dress.looks.kind(), h.desk.dress.looks.hidden()), (Kind::Nikki, 0.0));
+    assert_eq!((h.desk.dress.looks.kind(), h.desk.dress.looks.hidden()), (Kind::Nikki, 0.2));
+    h.desk.dress.looks.cut(0.3).unwrap();
     h.desk.go("more");
     h.give(vec![]);
     h.click("Colours");
@@ -90,14 +91,14 @@ fn kept_and_worn() {
     h.give(vec![]);
     h.click("Red dress");
     work(&mut h);
-    assert_eq!((h.desk.dress.looks.kind(), h.desk.dress.looks.hidden(), theme(&h).as_str()), (Kind::Pictures, 0.2, "sky"));
+    assert_eq!((h.desk.dress.looks.kind(), h.desk.dress.looks.hidden(), theme(&h).as_str()), (Kind::Pictures, 0.3, "sky"));
     assert!(h.desk.dress.looks.has("talk"));
     h.click("Nikki");
     work(&mut h);
     assert_eq!(theme(&h), "dusk");
 
     // One that nobody kept is not lost.
-    h.desk.dress.looks.save_model(include_str!("../assets/nikki.iki"), false).unwrap();
+    h.desk.dress.looks.save_model(include_str!("../assets/nikki.iki")).unwrap();
     work(&mut h);
     h.picture("wardrobe-unsaved");
     h.click("Red dress");
@@ -107,6 +108,9 @@ fn kept_and_worn() {
     h.click("Unsaved look");
     work(&mut h);
     assert_eq!((h.desk.dress.looks.kind(), h.desk.dress.looks.has("idle")), (Kind::Model, false), "nothing of the last one stays");
+    assert_eq!(h.desk.dress.looks.hidden(), 0.3, "a new look and an old outfit are hidden just as much");
+    // Outfits of an earlier version have a value of their own: it counts no more.
+    std::fs::write(h.folder.join("wardrobe/1/look.json"), r#"{"cut":0.6}"#).unwrap();
 
     // Its name, and one that is taken.
     h.click("Rename or remove");
@@ -123,6 +127,7 @@ fn kept_and_worn() {
     assert!(call("Blue dress").err().unwrap().to_string().contains("There is: Nikki, Red dress, Unsaved look 2."));
     assert!(!call("unsaved look").unwrap().changed, "its former name still finds it");
     let done = call("red DRESS").unwrap();
+    assert_eq!(std::fs::read_to_string(h.folder.join("look/look.json")).unwrap(), r#"{"cut":0.3}"#);
     assert_eq!(done.did.as_deref(), Some("Changed into Red dress"));
     assert!(h.folder.join("look/idle.png").is_file());
     m.undo(&done.undo.unwrap().what).unwrap();
@@ -239,7 +244,7 @@ fn quickly() {
     let begun = std::time::Instant::now();
     h.give(vec![]);
     println!("page: {:?}", begun.elapsed());
-    h.desk.dress.looks.save_model(&std::fs::read_to_string(file).unwrap(), false).unwrap();
+    h.desk.dress.looks.save_model(&std::fs::read_to_string(file).unwrap()).unwrap();
     work(&mut h);
     write(&mut h, "Name, such as Pajamas", "Rose");
     let begun = std::time::Instant::now();
