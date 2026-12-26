@@ -12,6 +12,7 @@ In `src/`, which the names below leave out:
 - `chat/`: the conversation, services and Claude Code
 - `modules/`: modules in Lua, and those that are programs. The modules that come along are in the `modules/` folder beside `src/`
 - `sound/`: voice and microphone, with a file for each system
+- `music/`: the players that are open, on Linux and Windows
 - `notices/`: notifications of other apps, on Linux
 - `wake/`: the wake word
 - `system/`: what else systems have in ways of their own, and where on the screen things stand
@@ -84,6 +85,10 @@ In more detail:
   it when another is put on. What is hidden from below is one value in `look/look.json` for every look, and no part of an outfit. A look that is in no outfit is kept first, so changing never loses one. Schedule starts them as `Wear NAME`,
   without a model. What is removed last stays in `wardrobe/removed/`, for Undo; Nikki, who has no files, is only marked as not wanted.
   Only the app's own Wardrobe gets `app.wardrobe`.
+- Music (`music/`, `modules/music/`): the players that are open, over D-Bus (MPRIS) on Linux and through Windows' own list of media sessions.
+  A thread of its own talks to them, so one that hangs holds up nobody; nothing is asked while neither the page nor the assistant wants it.
+  Not on macOS, which has no public way. Only the app's own Music gets `app.music`. Wine has no such list: on Windows only the refusal is
+  tested. `LIVE=MODEL cargo test --profile quick --test music live -- --ignored --nocapture` tries it with a real model.
 - What can grow long is searched, folded or scrolled: More shows a line for each module and the rest when it is opened. What a program may do
   is always shown before it is turned on.
 - MCP servers as modules (`modules/program.rs`): the app is the client, over stdin and stdout. They run on threads, so `chat/turn.rs` goes on when

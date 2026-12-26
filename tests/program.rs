@@ -201,7 +201,7 @@ fn slow_dead_and_changed_ones() {
     assert!(h.desk.tabs().count() == 2);
     h.reach("Modules");
     h.turn(-120.0);
-    h.wait("It has changed since you turned it on.");
+    h.wait_below("It has changed since you turned it on.");
     std::os::unix::fs::symlink("/etc/hostname", dir.join("out")).unwrap();
     h.click("Look for modules again");
     h.reach("Modules");

@@ -2,6 +2,7 @@
 pub mod chat;
 pub mod figure;
 pub mod modules;
+pub mod music;
 pub mod notices;
 pub mod panel;
 pub mod sound;

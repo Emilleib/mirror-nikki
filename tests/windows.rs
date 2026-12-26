@@ -96,3 +96,14 @@ fn a_program_as_a_module() {
     h.wait("Two more.");
     assert_eq!(std::fs::read_to_string(dir.join("data/count")).unwrap(), "2");
 }
+
+/// Wine has no players to show, and says so; Windows without one gives an empty list. Either comes soon and harms nothing.
+#[test]
+fn players() {
+    let music = mirror_nikki::music::Music::new();
+    let begun = std::time::Instant::now();
+    let given = music.players(std::time::Duration::from_secs(10));
+    println!("{given:?} after {:?}", begun.elapsed());
+    assert!(begun.elapsed().as_secs() < 9);
+    assert!(music.act("Nobody.exe", mirror_nikki::music::Do::Pause, std::time::Duration::from_secs(9)).is_err());
+}

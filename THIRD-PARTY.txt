@@ -149,8 +149,21 @@ uuid 1.30.0: Apache-2.0 OR MIT, https://github.com/uuid-rs/uuid
 vello_common 0.0.9: Apache-2.0 OR MIT, https://github.com/linebender/vello
 vello_cpu 0.0.9: Apache-2.0 OR MIT, https://github.com/linebender/vello
 webpki-roots 1.0.12: CDLA-Permissive-2.0, https://github.com/rustls/webpki-roots
+windows 0.101.0: MIT OR Apache-2.0, https://github.com/microsoft/windows-rs
+windows-collections 0.101.0: MIT OR Apache-2.0, https://github.com/microsoft/windows-rs
+windows-core 0.101.0: MIT OR Apache-2.0, https://github.com/microsoft/windows-rs
+windows-future 0.101.0: MIT OR Apache-2.0, https://github.com/microsoft/windows-rs
+windows-implement 0.101.0: MIT OR Apache-2.0, https://github.com/microsoft/windows-rs
+windows-interface 0.101.0: MIT OR Apache-2.0, https://github.com/microsoft/windows-rs
+windows-link 0.101.0: MIT OR Apache-2.0, https://github.com/microsoft/windows-rs
 windows-link 0.2.1: MIT OR Apache-2.0, https://github.com/microsoft/windows-rs
+windows-numerics 0.101.0: MIT OR Apache-2.0, https://github.com/microsoft/windows-rs
+windows-reference 0.101.0: MIT OR Apache-2.0, https://github.com/microsoft/windows-rs
+windows-result 0.101.0: MIT OR Apache-2.0, https://github.com/microsoft/windows-rs
+windows-strings 0.101.0: MIT OR Apache-2.0, https://github.com/microsoft/windows-rs
 windows-sys 0.61.2: MIT OR Apache-2.0, https://github.com/microsoft/windows-rs
+windows-threading 0.101.0: MIT OR Apache-2.0, https://github.com/microsoft/windows-rs
+windows-time 0.101.0: MIT OR Apache-2.0, https://github.com/microsoft/windows-rs
 x11rb 0.13.2: MIT OR Apache-2.0, https://github.com/psychon/x11rb
 x11rb-protocol 0.13.2: MIT OR Apache-2.0, https://github.com/psychon/x11rb
 xcursor 0.3.11: MIT, https://github.com/esposm03/xcursor-rs
@@ -6865,7 +6878,7 @@ of Data, including for example machine learning models and models'
 insights.
 
 ====================================================================================================
-For windows-link 0.2.1, windows-sys 0.61.2
+For windows 0.101.0, windows-collections 0.101.0, windows-core 0.101.0, windows-future 0.101.0, windows-implement 0.101.0, windows-interface 0.101.0, windows-link 0.101.0, windows-link 0.2.1, windows-numerics 0.101.0, windows-reference 0.101.0, windows-result 0.101.0, windows-strings 0.101.0, windows-sys 0.61.2, windows-threading 0.101.0, windows-time 0.101.0
 ====================================================================================================
 
 Apache License
@@ -7071,7 +7084,7 @@ Apache License
    limitations under the License.
 
 ====================================================================================================
-For windows-link 0.2.1, windows-sys 0.61.2
+For windows 0.101.0, windows-collections 0.101.0, windows-core 0.101.0, windows-future 0.101.0, windows-implement 0.101.0, windows-interface 0.101.0, windows-link 0.101.0, windows-link 0.2.1, windows-numerics 0.101.0, windows-reference 0.101.0, windows-result 0.101.0, windows-strings 0.101.0, windows-sys 0.61.2, windows-threading 0.101.0, windows-time 0.101.0
 ====================================================================================================
 
 MIT License

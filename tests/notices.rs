@@ -1,38 +1,23 @@
 //! Notifications of other apps, over a D-Bus of the test's own.
 #![cfg(target_os = "linux")]
+mod bus;
 mod hand;
 mod service;
+use bus::{Bus, bus};
 use hand::Hand;
 use mirror_nikki::panel::desk::Desk;
 use serde_json::json;
 use service::pretend;
-use std::io::{BufRead, BufReader};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Ends with the test.
-struct Bus(Child, String);
-
-impl Drop for Bus {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
+trait Calls {
+    fn call(&self, to: &str, path: &str, method: &str, args: &[&str]);
+    fn notify(&self, app: &str, title: &str, text: &str, hints: &str);
 }
 
-fn bus(folder: &std::path::Path) -> Option<Bus> {
-    std::fs::create_dir_all(folder).unwrap();
-    let conf = folder.join("bus.conf"); // without folders of services, so that it starts nothing
-    std::fs::write(&conf, format!(r#"<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
-<busconfig><type>session</type><listen>unix:path={}/bus</listen><auth>EXTERNAL</auth><policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>"#, folder.display())).unwrap();
-    let mut child = Command::new("dbus-daemon").arg("--nofork").arg("--print-address").arg(format!("--config-file={}", conf.display())).stdout(Stdio::piped()).spawn().ok()?;
-    let mut address = String::new();
-    BufReader::new(child.stdout.take().unwrap()).read_line(&mut address).unwrap();
-    Some(Bus(child, address.trim().into()))
-}
-
-impl Bus {
+impl Calls for Bus {
     fn call(&self, to: &str, path: &str, method: &str, args: &[&str]) {
         // Nobody is there to take it, so it fails; it went over the bus all the same.
         let _ = Command::new("gdbus").args(["call", "--session", "--timeout", "2", "--dest", to, "--object-path", path, "--method", method]).args(args)

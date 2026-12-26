@@ -8,6 +8,7 @@ use crate::modules::program::Trigger;
 use crate::modules::scripts::{Change, Scripts};
 use crate::modules::wardrobe::Wardrobe;
 use crate::chat::turn::{Done, Undo};
+use crate::music::{self, Music};
 use crate::Error;
 use crate::panel::theme::{Look, chevron, color};
 use egui::{Align, Id, Key, Layout, Margin, RichText, Sense, Stroke, TextEdit, Ui, pos2, vec2};
@@ -22,12 +23,19 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const TIME: Duration = Duration::from_secs(1); // for one call into a module; the window waits for it
 const MEMORY: usize = 64 << 20;
 const FILE: usize = 8 << 20;
+const CATCH: &str = r#"local sentence, catch, type, pack, unpack = ..., pcall, type, table.pack, table.unpack
+function pcall(...)
+  local all = pack(catch(...))
+  if not all[1] and type(all[2]) == "userdata" then all[2] = sentence(all[2]) end
+  return unpack(all, 1, all.n)
+end"#;
 
-const BUILT_IN: [(&str, &str, &str); 4] = [
+const BUILT_IN: [(&str, &str, &str); 5] = [
     ("tasks", include_str!("../../modules/tasks/extra.json"), include_str!("../../modules/tasks/module.lua")),
     ("schedule", include_str!("../../modules/schedule/extra.json"), include_str!("../../modules/schedule/module.lua")),
     (pings::ID, include_str!("../../modules/pings/extra.json"), include_str!("../../modules/pings/module.lua")),
     (wardrobe::ID, include_str!("../../modules/wardrobe/extra.json"), include_str!("../../modules/wardrobe/module.lua")),
+    (music::ID, include_str!("../../modules/music/extra.json"), include_str!("../../modules/music/module.lua")),
 ];
 /// Names that are taken by the app itself.
 const PARTS: [&str; 8] = ["llm", "chat", "history", "voice", "listening", crate::notices::ID, crate::wake::ID, "more"];
@@ -259,7 +267,7 @@ fn named_well(id: &str) -> bool {
 
 /// Every module there is, the app's own first; and what is wrong with the folders that are none.
 pub fn find(folder: &Path) -> (Vec<Card>, Vec<(String, String)>) {
-    let mut cards: Vec<Card> = BUILT_IN.iter().map(|(id, about, source)| Card::new(id, about, source.to_string(), false).expect("a module of our own")).collect();
+    let mut cards: Vec<Card> = BUILT_IN.iter().filter(|b| b.0 != music::ID || music::HERE).map(|(id, about, source)| Card::new(id, about, source.to_string(), false).expect("a module of our own")).collect();
     let mut wrong = Vec::new();
     let mut folders: Vec<PathBuf> = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
     folders.sort();
@@ -788,6 +796,12 @@ impl Module {
             globals.set(name, Value::Nil)?;
         }
         globals.get::<Table>("string")?.set("dump", Value::Nil)?;
+        // What a module catches of the app's errors is their sentence alone, fit to be shown.
+        let sentence = lua.create_function(|_, err: Value| Ok(match err {
+            Value::Error(err) => plain(&err),
+            _ => "error".into(),
+        }))?;
+        lua.load(CATCH).set_name("=app").call::<()>(sentence)?;
         let id = card.id.clone();
         globals.set("print", lua.create_function(move |lua, what: MultiValue| {
             let words = what.into_iter().map(|v| Ok(lua.coerce_string(v.clone())?.map_or_else(|| format!("{v:?}"), |s| s.to_string_lossy())));
@@ -808,9 +822,13 @@ impl Module {
             _ => None,
         };
         let look = Rc::new(Cell::new(look));
+        let store_is_file = matches!(store, Store::File(_));
         let app = app(&lua, store, writes.clone())?;
         if let Some(wardrobe) = &wardrobe {
             app.set("wardrobe", lend_wardrobe(&lua, wardrobe.clone(), look.clone(), until.clone())?)?;
+        }
+        if card.id == music::ID && !card.own && store_is_file {
+            app.set("music", lend_music(&lua, Music::new(), until.clone())?)?;
         }
         if let Some(pings) = pings {
             app.set("pings", lend_pings(&lua, Rc::new(pings))?)?;
@@ -1101,6 +1119,34 @@ fn tile(ui: &mut Ui, file: &Path, name: &str, worn: bool, look: &Look) -> bool {
     let text = RichText::new(name).small().color(color(if worn { look.text } else { look.muted }));
     ui.put(egui::Rect::from_min_max(pos2(place.min.x + 4.0, place.max.y - 24.0), place.max - vec2(4.0, 4.0)), egui::Label::new(text).truncate().selectable(false));
     given.clicked()
+}
+
+/// The players of this computer. A page that shows them is drawn again and again, for they change by themselves.
+fn lend_music(lua: &Lua, music: Music, until: Rc<Cell<Option<Instant>>>) -> mlua::Result<Table> {
+    let lent = lua.create_table()?;
+    let music = Rc::new(music);
+    let patient = move || until.set(until.get().map(|_| Instant::now() + TIME));
+    let (m, more) = (music.clone(), patient.clone());
+    lent.set("players", lua.create_function(move |lua, wait: bool| {
+        if !wait {
+            here(|ui| ui.ctx().request_repaint_after(Duration::from_millis(500)))?;
+        }
+        let all = m.players(Duration::from_millis(if wait { 700 } else { 0 })).map_err(wrong);
+        more();
+        all?.into_iter().map(|p| {
+            let given = lua.create_table_from([("id", p.id), ("name", p.name), ("title", p.title), ("by", p.by)])?;
+            given.set("playing", p.playing)?;
+            given.set("can", lua.create_table_from(music::Do::ALL.iter().map(|d| (d.0, p.can.contains(&d.1))))?)?;
+            Ok(given)
+        }).collect::<mlua::Result<Vec<_>>>()
+    })?)?;
+    lent.set("act", lua.create_function(move |_, (id, what): (String, String)| {
+        let what = music::Do::named(&what).ok_or_else(|| wrong("there is no such button"))?;
+        let done = music.act(&id, what, Duration::from_millis(900)).map_err(wrong);
+        patient();
+        done
+    })?)?;
+    Ok(lent)
 }
 
 /// What Pings takes from other programs.

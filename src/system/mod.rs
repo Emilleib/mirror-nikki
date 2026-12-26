@@ -1,5 +1,7 @@
 //! What each system has in a way of its own, apart from windows and sound.
 pub mod bound;
+#[cfg(target_os = "linux")]
+pub mod bus;
 pub mod desktops;
 pub mod place;
 pub mod shortcut;

@@ -390,7 +390,7 @@ local trouble, trouble_in
 
 local function attempt(where, work, ...)
   local fine, given = pcall(work, ...)
-  trouble, trouble_in = not fine and tostring(given):gsub("^runtime error: ", ""):gsub("\nstack traceback.*", "") or nil, where
+  trouble, trouble_in = not fine and tostring(given) or nil, where
   return fine
 end
 
