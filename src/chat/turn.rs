@@ -23,7 +23,7 @@ pub struct Who {
     pub character: String,
 }
 
-/// A line of a chat: `role` is user, assistant, act (something she did) or sys (something that went wrong).
+/// A line of a chat: `role` is user, assistant, act (something she did), shown (what the model does not get) or sys (something that went wrong).
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
 pub struct Line {
     pub role: String,
@@ -47,6 +47,7 @@ pub struct Undo {
 pub struct Done {
     pub result: String, // for the model
     pub did: Option<String>, // for the user
+    pub shown: Option<String>, // for the user alone: such as an output the model does not get
     pub changed: bool,
     pub undo: Option<Undo>,
 }
@@ -540,6 +541,7 @@ fn told(given: Outcome, lines: &mut Vec<Line>) -> (String, bool) {
     match given {
         Ok(done) => {
             lines.extend(done.did.map(|d| Line { undo: done.undo, ..line("act", d) }));
+            lines.extend(done.shown.map(|s| line("shown", s)));
             (done.result, done.changed)
         }
         Err(err) => (format!("error: {err}"), false),
@@ -640,7 +642,7 @@ mod tests {
     #[test]
     fn what_is_told_again() {
         let l = |r: &str, t: &str| Line { role: r.into(), text: t.into(), at: String::new(), undo: None, undone: false };
-        let told = recent(&[l("user", "lost"), l("sys", "no connection"), l("user", "a"), l("assistant", "b"), l("act", "Added: x"), l("assistant", "c"), l("user", "d"), l("assistant", "e")]);
+        let told = recent(&[l("user", "lost"), l("sys", "no connection"), l("user", "a"), l("assistant", "b"), l("act", "Added: x"), l("shown", "only for them"), l("assistant", "c"), l("user", "d"), l("assistant", "e")]);
         assert_eq!(Value::from(told), json!([{"role": "user", "content": "a"}, {"role": "assistant", "content": "b\nc"}, {"role": "user", "content": "d"}, {"role": "assistant", "content": "e"}]));
         assert!(recent(&[l("user", &"x".repeat(30_000)), l("assistant", "y")]).is_empty());
     }

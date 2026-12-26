@@ -685,7 +685,8 @@ impl Caller {
         self.plan(&more);
         let did = more["did"].as_str().filter(|d| !d.is_empty()).map_or_else(|| format!("{}: {}", self.0.title, tool.title), |d| d.chars().take(400).collect());
         let undo = (!more["undo"].is_null() && self.can_take_back()).then(|| Undo { module: self.0.id.clone(), what: more["undo"].clone() });
-        Ok(Done { result: if text.is_empty() { "ok".into() } else { text }, did: Some(did), changed: !tool.reads, undo })
+        let shown = more["shown"].as_str().filter(|s| !s.trim().is_empty()).map(|s| s.chars().take(8000).collect());
+        Ok(Done { shown, result: if text.is_empty() { "ok".into() } else { text }, did: Some(did), changed: !tool.reads, undo })
     }
 
     /// Lets something long begin. What fails at once is told at once; anything later comes with `ends`.
@@ -715,7 +716,7 @@ impl Caller {
         if let Ok(outcome) = first.or_else(|_| early.try_recv()) {
             return outcome;
         }
-        Ok(Done { result: "ok: it has begun, and goes on in the background. They can see how it goes, and you will be told when it is over. It is not done yet, so do not say that it is.".into(), did: Some(did), changed: !reads, undo: None })
+        Ok(Done { shown: None, result: "ok: it has begun, and goes on in the background. They can see how it goes, and you will be told when it is over. It is not done yet, so do not say that it is.".into(), did: Some(did), changed: !reads, undo: None })
     }
 }
 

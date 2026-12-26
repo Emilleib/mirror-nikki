@@ -103,6 +103,8 @@ exists. Its folder has an `extra.json` and no `module.lua`:
 - What the user reads about it is its title, or `"_meta": {"did": "..."}` in the result. With `"_meta": {"undo": ...}` as well, that
   line gets an Undo button. Pressing it calls the tool `take_back`, which is not offered to the assistant, with `{"what": ...}`: the
   value you gave.
+- `"_meta": {"shown": "..."}` in the result stands in the chat for the user alone, up to 8000 letters. The model does not get it, so say in
+  the text that it is there. It is kept with the chat.
 - With `"asked": true` in `extra.json`, every call has the user's own words in `_meta.asked`, to check that the assistant does what was
   meant. Without it they are not passed on.
 - To let the user set something, such as a key: `"settings": [{"name": "API_KEY", "title": "Key", "hint": "...", "kind": "secret"}]` in

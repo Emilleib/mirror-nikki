@@ -947,7 +947,7 @@ impl Module {
                     Err(err) => return Err(err),
                 };
                 let undo = if undo.is_nil() || self.given.get::<Option<Function>>("undo")?.is_none() { None } else { Some(Undo { module: self.card.id.clone(), what: self.lua.from_value(undo)? }) };
-                return Ok(Done { result, changed: did.is_some(), did, undo });
+                return Ok(Done { shown: None, result, changed: did.is_some(), did, undo });
             }
         }
         Err(format!("{} has no tool {name}", self.card.id).into())

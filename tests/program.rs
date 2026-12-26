@@ -440,15 +440,13 @@ fn rehearsal() {
     std::fs::write(h.folder.join("llm.json"), json!({"url": url, "model": var("MODEL")}).to_string()).unwrap();
     std::fs::write(h.folder.join("llm.key"), var("KEY").unwrap_or_default()).unwrap();
     std::fs::write(h.folder.join("settings.json"), json!({"on": {"llm": "", "chat": ""}, "tab": "more"}).to_string()).unwrap();
-    h.desk = Desk::new(&h.folder, Arc::new(|| ()));
-    h.give(vec![]);
-    let title = serde_json::from_slice::<Value>(&std::fs::read(dir.join("extra.json")).unwrap()).unwrap()["title"].as_str().unwrap().to_string();
     if let Some(set) = var("SET") {
         std::fs::create_dir_all(h.folder.join("set")).unwrap();
         std::fs::write(h.folder.join("set/mine.json"), set).unwrap();
-        h.click("Look for modules again");
-        h.reach("Modules");
     }
+    h.desk = Desk::new(&h.folder, Arc::new(|| ()));
+    h.give(vec![]);
+    let title = serde_json::from_slice::<Value>(&std::fs::read(dir.join("extra.json")).unwrap()).unwrap()["title"].as_str().unwrap().to_string();
     h.reach(&title);
     h.click(&title);
     for _ in 0..200 { // the list may be longer than the window

@@ -507,7 +507,7 @@ impl Talk {
             let (how, text) = match end.outcome {
                 Ok(done) => {
                     if let (Some(id), Some(did)) = (chat, done.did) {
-                        self.add(id, vec![Line { undo: done.undo, ..Line::new("act", did) }]);
+                        self.add(id, [Line { undo: done.undo, ..Line::new("act", did) }].into_iter().chain(done.shown.map(|s| Line::new("shown", s))).collect());
                     }
                     ("ended", done.result)
                 }
@@ -801,6 +801,7 @@ impl Talk {
             let words = match role {
                 "user" => RichText::new(text).color(color(look.accent_text)),
                 "act" => RichText::new(format!("✓ {text}")).small().color(color(look.muted)),
+                "shown" => RichText::new(text).small(),
                 "report" | "job" => RichText::new(text.split_once("]\n").map_or(text, |t| t.1)).small().color(color(look.muted)),
                 "sys" => RichText::new(text).small().color(color(look.danger)),
                 _ => RichText::new(text),
