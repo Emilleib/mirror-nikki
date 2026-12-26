@@ -20,7 +20,7 @@ pub struct View {
 
 pub struct Figure {
     pub params: Params,
-    motion: Motion,
+    pub motion: Motion,
     pub body: Body,
     textures: Vec<Texture>,
     level: u32,

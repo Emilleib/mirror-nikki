@@ -34,7 +34,7 @@ impl Shown {
 
     pub fn set(&mut self, doing: Doing) {
         match self {
-            Shown::Rig(f) => f.mouth = doing.mouth,
+            Shown::Rig(f) => (f.mouth, f.motion.speaking) = (doing.mouth, doing.speaking),
             Shown::Pictures(p) => p.set(doing),
         }
     }

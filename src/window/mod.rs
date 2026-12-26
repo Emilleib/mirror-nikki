@@ -197,7 +197,7 @@ pub fn show(wishes: &Wishes) -> Result<(), Error> {
             }
         }
         let talk = &window.desk.talk;
-        figure.set(Doing { mouth: talk.mouth() as f64, listening: talk.is_listening(), thinking: talk.is_thinking() });
+        figure.set(Doing { mouth: talk.mouth() as f64, speaking: talk.is_speaking(), listening: talk.is_listening(), thinking: talk.is_thinking() });
         if !window.open && panel.take().is_some() {
             window.screen.hide(Who::Panel)?;
             window.stale = true;

@@ -6,6 +6,8 @@ const MAX_DT: f64 = 100.0;
 const STEP_S: f64 = 1.0 / 60.0;
 const BLINK: (f64, f64, f64) = (60.0, 20.0, 100.0); // closing, shut, opening
 const BLINK_MS: f64 = BLINK.0 + BLINK.1 + BLINK.2;
+const LINGER: f64 = 1200.0; // how long the eyes stay on the viewer after the last word: a pause between sentences is shorter
+const CALM: f64 = 0.35; // how much of the turning and nodding is left meanwhile
 
 fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
@@ -94,6 +96,7 @@ struct Idle {
     eyes: [Spring; 2],
     gaze: [f64; 2],
     next_gaze: f64,
+    facing: f64, // until when the viewer is looked at
     breath_start: f64,
     breath_length: f64,
     head_seeds: [i32; 3],
@@ -129,7 +132,7 @@ impl Idle {
         let eye = || Spring::new(16.0, 0.9);
         Idle {
             arms: arms.collect(),
-            chance, clock: 0.0, next_blink, blink_start: None, second_blink: false, eyes: [eye(), eye()], gaze: [0.0; 2], next_gaze,
+            chance, clock: 0.0, next_blink, blink_start: None, second_blink: false, eyes: [eye(), eye()], gaze: [0.0; 2], next_gaze, facing: 0.0,
             breath_start: 0.0, breath_length, head_seeds, head: [head(), head(), head()],
             eye_open: ["ParamEyeLOpen", "ParamEyeROpen"].map(|p| params.find(p)),
             brows: ["ParamBrowLY", "ParamBrowRY"].map(|p| params.find(p)),
@@ -173,8 +176,12 @@ impl Idle {
         }
     }
 
-    fn step(&mut self, dt: f64, params: &mut Params) {
+    fn step(&mut self, dt: f64, speaking: bool, params: &mut Params) {
         self.clock += dt;
+        if speaking {
+            self.facing = self.clock + LINGER;
+        }
+        let facing = self.clock < self.facing;
         let eye = self.blink();
         self.eye_open.iter().for_each(|&p| params.set(p, eye));
         for p in self.brows.into_iter().flatten() {
@@ -189,7 +196,10 @@ impl Idle {
         let breath = if phase < 0.4 { smoothstep(phase / 0.4) } else { 1.0 - smoothstep((phase - 0.4) / (0.88 - 0.4)) };
         params.set(self.breath, breath);
 
-        if self.clock >= self.next_gaze {
+        if facing {
+            self.gaze = [0.0; 2];
+            self.next_gaze = self.next_gaze.max(self.facing);
+        } else if self.clock >= self.next_gaze {
             self.gaze = if self.chance.next() < 0.4 { [0.0; 2] } else { [self.chance.between(-0.8, 0.8), self.chance.between(-0.5, 0.5)] };
             self.next_gaze = self.clock + self.chance.between(800.0, 3300.0);
         }
@@ -202,6 +212,7 @@ impl Idle {
         let ease = smoothstep(self.clock / 4000.0);
         let follow = [10.0 * self.gaze[0], 10.0 * self.gaze[1] + breath, 0.0];
         for (i, (reach, rate)) in [(6.0, 0.18), (4.0, 0.15), (4.0, 0.12)].into_iter().enumerate() {
+            let reach = if facing && i < 2 { reach * CALM } else { reach }; // tilting the head does not look away
             self.head[i].step(ease * reach * noise(self.head_seeds[i], seconds * rate) + follow[i], dt);
             params.set(self.angle[i], self.head[i].value);
         }
@@ -256,6 +267,7 @@ pub struct Motion {
     swings: Vec<Swing>,
     before: Option<f64>,
     carried: f64,
+    pub speaking: bool, // looks at the viewer
 }
 
 impl Motion {
@@ -268,7 +280,7 @@ impl Motion {
                 scale: r.output.scale, mass: r.mass, stiffness: r.stiffness, damping: r.damping, x: 0.0, v: 0.0,
             }
         });
-        Motion { idle: Idle::new(params, chance), swings: swings.collect(), before: None, carried: 0.0 }
+        Motion { idle: Idle::new(params, chance), swings: swings.collect(), before: None, carried: 0.0, speaking: false }
     }
 
     /// Brings `params` to the time `now`, in milliseconds. The first call puts her at rest.
@@ -279,7 +291,7 @@ impl Motion {
         if first {
             self.idle.rest(params);
         } else {
-            self.idle.step(dt, params);
+            self.idle.step(dt, self.speaking, params);
         }
 
         self.carried += dt / 1000.0;
@@ -304,6 +316,44 @@ impl Motion {
             if let Some(i) = s.out {
                 params.set(Some(i), params.rest[i] + (s.x + s.v * self.carried - lag) * s.scale);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::figure::stage::Figure;
+
+    /// The furthest the eyes and the turn of the head go within some seconds, the first one left out.
+    fn furthest(figure: &mut Figure, from: &mut f64, seconds: f64) -> [f64; 2] {
+        let at = [["ParamEyeBallX", "ParamEyeBallY"], ["ParamAngleX", "ParamAngleY"]].map(|two| two.map(|p| figure.params.find(p).unwrap()));
+        let (start, mut most) = (*from, [0.0f64; 2]);
+        while *from < start + seconds * 1000.0 {
+            *from += 1000.0 / 60.0;
+            figure.advance(*from);
+            if *from > start + 1000.0 {
+                for i in 0..2 {
+                    most[i] = at[i].iter().fold(most[i], |m, &p| m.max(figure.params.value[p].abs()));
+                }
+            }
+        }
+        most
+    }
+
+    #[test]
+    fn looks_at_whoever_is_spoken_to() {
+        for seed in 1..6 {
+            let mut figure = Figure::read(include_str!("../../assets/nikki.iki"), Some(100.0), 0.0, Chance(seed)).unwrap();
+            let mut now = 0.0;
+            let [eyes, head] = furthest(&mut figure, &mut now, 30.0);
+            assert!(eyes > 0.4 && head > 5.0, "looks about when silent: {eyes} {head}");
+            figure.motion.speaking = true;
+            let [eyes, head] = furthest(&mut figure, &mut now, 30.0);
+            assert!(eyes < 0.05 && head < 4.0, "looks away while speaking: {eyes} {head}");
+            figure.motion.speaking = false;
+            let [eyes, _] = furthest(&mut figure, &mut now, 30.0);
+            assert!(eyes > 0.4, "stares after speaking: {eyes}");
         }
     }
 }

@@ -24,6 +24,7 @@ const BLINK: f64 = 130.0;
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Doing {
     pub mouth: f64,
+    pub speaking: bool, // also between two words, when the mouth is shut
     pub listening: bool,
     pub thinking: bool,
 }
@@ -258,7 +259,7 @@ mod tests {
         assert!(filled(w / 2, h - 1) && filled(w / 2, 30) && !filled(w / 2, 5) && !filled(3, 200));
         assert!(!it.moved(0.0, (w, h), 0.02) && it.moved(500.0, (w, h), 0.02));
         let has = |p: &str| p != "listen";
-        let doing = |mouth, listening, thinking| Doing { mouth, listening, thinking };
+        let doing = |mouth, listening, thinking| Doing { mouth, listening, thinking, ..Default::default() };
         assert_eq!([choose(has, doing(0.5, false, true), true), choose(has, doing(0.0, true, true), false), choose(has, doing(0.0, false, true), true), choose(|p| p == "idle", doing(1.0, true, true), true)], ["talk", "idle", "think", "idle"]);
     }
 }

@@ -256,6 +256,11 @@ impl Talk {
         }
     }
 
+    /// From just before the first word to the last one.
+    pub fn is_speaking(&self) -> bool {
+        self.speaker.as_ref().is_some_and(Speaker::busy)
+    }
+
     pub fn mouth(&self) -> f32 {
         self.speaker.as_ref().map_or(0.0, Speaker::mouth)
     }
