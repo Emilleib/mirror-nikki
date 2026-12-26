@@ -323,6 +323,8 @@ impl Desk {
             self.next = now; // there may be more
             if let Some(text) = &due.say {
                 self.talk.remind(&m.card.id, &due.title, text);
+            } else if let Some(text) = due.tell {
+                self.talk.announce(&m.card.id, &due.title, text);
             } else if let Some((program, name)) = due.run {
                 let script = || self.entries.iter().find_map(|e| if let Entry::On(m) = e { m.scripts.as_ref() } else { None }).filter(|_| program == scripts::ID).map(|s| s.run(&name));
                 match script().or_else(|| programs().find(|p| p.triggers().iter().any(|t| t.module == program && t.name == name)).and_then(|p| p.trigger(&name))) {

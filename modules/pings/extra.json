@@ -1,0 +1,6 @@
+{
+  "title": "Pings",
+  "about": "Lets Claude Code, or another program that speaks MCP, tell you when something is done. You can say beforehand what should happen then, and by when you expect it. With LLM and Chat on, the assistant does it.",
+  "rules": "When they tell you what to do once Claude or another program is done with something, or to check that it is done by some time, use ping_expect, not a job: it waits for the ping, and also knows when none came. Write what to do then so that it is complete in itself. You cannot send pings yourself.",
+  "icon": [[3, 11, 21, 3], [21, 3, 14, 21], [14, 21, 11, 13], [11, 13, 3, 11], [11, 13, 21, 3]]
+}

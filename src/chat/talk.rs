@@ -637,8 +637,13 @@ impl Talk {
 
     /// Something for the user at its time: beside the figure, and aloud if that is on.
     pub fn remind(&mut self, tab: &str, title: &str, text: &str) {
+        self.announce(tab, title, ask::reminder(text));
+    }
+
+    /// The same in its own words.
+    pub fn announce(&mut self, tab: &str, title: &str, text: String) {
         self.tell_news(tab, title);
-        self.say(vec![ask::reminder(text)]);
+        self.say(vec![text]);
     }
 
     /// Whether nothing is being said or heard.

@@ -1,4 +1,5 @@
 //! Modules written in Lua. Each has a Lua of its own, with no way to files, programs or the network but what `app` gives.
+pub mod pings;
 pub mod program;
 pub mod scripts;
 
@@ -20,9 +21,10 @@ const TIME: Duration = Duration::from_secs(1); // for one call into a module; th
 const MEMORY: usize = 64 << 20;
 const FILE: usize = 8 << 20;
 
-const BUILT_IN: [(&str, &str, &str); 2] = [
+const BUILT_IN: [(&str, &str, &str); 3] = [
     ("tasks", include_str!("../../modules/tasks/extra.json"), include_str!("../../modules/tasks/module.lua")),
     ("schedule", include_str!("../../modules/schedule/extra.json"), include_str!("../../modules/schedule/module.lua")),
+    (pings::ID, include_str!("../../modules/pings/extra.json"), include_str!("../../modules/pings/module.lua")),
 ];
 /// Names that are taken by the app itself.
 const PARTS: [&str; 8] = ["llm", "chat", "history", "voice", "listening", crate::notices::ID, crate::wake::ID, "more"];
@@ -603,6 +605,11 @@ impl UserData for Page {
                 on != (given.clicked() || named)
             })
         });
+        m.add_method("copy", |_, _, (label, text): (String, String)| here(|ui| {
+            if ui.button(label).clicked() {
+                ui.ctx().copy_text(text);
+            }
+        }));
         m.add_method("line", |_, page, ()| {
             let look = page.look.get();
             here(|ui| {
@@ -745,6 +752,7 @@ pub struct Due {
     pub id: i64,
     pub title: String,
     pub say: Option<String>,
+    pub tell: Option<String>, // said as it is, not as a reminder
     pub ask: Option<String>,
     pub run: Option<(String, String)>, // what a program has ready, by the program's id and its name there
     pub free: bool, // the user has allowed it to act without asking
@@ -787,7 +795,14 @@ impl Module {
             Store::File(path) if card.id == "schedule" && !card.own => path.ancestors().nth(2).map(|data| Rc::new(Scripts::new(data, card.set("FOLDER")))),
             _ => None,
         };
+        let pings = match &store {
+            Store::File(path) if card.id == pings::ID && !card.own => path.ancestors().nth(2).map(pings::Pings::new),
+            _ => None,
+        };
         let app = app(&lua, store, writes.clone())?;
+        if let Some(pings) = pings {
+            app.set("pings", lend_pings(&lua, Rc::new(pings))?)?;
+        }
         if let Some(scripts) = &scripts {
             app.set("scripts", lend(&lua, scripts.clone())?)?;
         }
@@ -881,7 +896,7 @@ impl Module {
         let Some(due) = self.given.get::<Option<Function>>("due")? else { return Ok(None) };
         let Some(given) = self.call(|| due.call::<Option<Table>>(free))? else { return Ok(None) };
         let text = |name: &str| given.get::<Option<String>>(name).map_err(|e| Error::from(plain(&e)));
-        Ok(Some(Due { id: given.get("id").unwrap_or_default(), title: text("title")?.unwrap_or_else(|| self.card.title.clone()), say: text("say")?, ask: text("ask")?, run: text("module")?.zip(text("run")?), free: given.get("free").unwrap_or(false) }))
+        Ok(Some(Due { id: given.get("id").unwrap_or_default(), title: text("title")?.unwrap_or_else(|| self.card.title.clone()), say: text("say")?, tell: text("tell")?, ask: text("ask")?, run: text("module")?.zip(text("run")?), free: given.get("free").unwrap_or(false) }))
     }
 
     /// Tells it how something went that it had asked of the assistant.
@@ -973,6 +988,12 @@ pub fn has(text: &str, words: &str) -> bool {
     words.to_lowercase().split_whitespace().all(|w| text.contains(w))
 }
 
+/// The time here, as 2026-12-24 15:30.
+fn local_now() -> String {
+    let (y, m, d) = date_of(today());
+    format!("{y:04}-{m:02}-{d:02} {}", time_of_day())
+}
+
 /// What Schedule does with its scripts.
 fn lend(lua: &Lua, scripts: Rc<Scripts>) -> mlua::Result<Table> {
     let lent = lua.create_table()?;
@@ -1003,6 +1024,21 @@ fn lend(lua: &Lua, scripts: Rc<Scripts>) -> mlua::Result<Table> {
     Ok(lent)
 }
 
+/// What Pings takes from other programs.
+fn lend_pings(lua: &Lua, pings: Rc<pings::Pings>) -> mlua::Result<Table> {
+    let lent = lua.create_table()?;
+    let p = pings.clone();
+    lent.set("next", lua.create_function(move |lua, ()| p.next().map(|(file, ping)| {
+        let given = lua.create_table_from([("file", file), ("from", ping.from), ("name", ping.name), ("text", ping.text), ("at", ping.at)])?;
+        given.set("failed", ping.failed)?;
+        Ok::<_, mlua::Error>(given)
+    }).transpose())?)?;
+    let p = pings.clone();
+    lent.set("drop", lua.create_function(move |_, file: String| { p.discard(&file); Ok(()) })?)?;
+    lent.set("command", lua.create_function(move |_, ()| Ok(pings.command()))?)?;
+    Ok(lent)
+}
+
 fn app(lua: &Lua, store: Store, writes: Rc<Cell<u64>>) -> mlua::Result<Table> {
     let app = lua.create_table()?;
     let store = Rc::new(store);
@@ -1023,10 +1059,7 @@ fn app(lua: &Lua, store: Store, writes: Rc<Cell<u64>>) -> mlua::Result<Table> {
         let (y, m, d) = date_of(days);
         Ok((format!("{y:04}-{m:02}-{d:02}"), (days + 3).rem_euclid(7) + 1)) // Monday is 1
     })?)?;
-    app.set("clock", lua.create_function(|_, ()| {
-        let (y, m, d) = date_of(today());
-        Ok(format!("{y:04}-{m:02}-{d:02} {}", time_of_day()))
-    })?)?;
+    app.set("clock", lua.create_function(|_, ()| Ok(local_now()))?)?;
     app.set("on", lua.create_function(|_, id: String| Ok(ON.with_borrow(|on| on.contains(&id))))?)?;
     app.set("asks", lua.create_function(|_, ()| Ok(READY.with_borrow(|r| r.1)))?)?;
     app.set("triggers", lua.create_function(|lua, ()| READY.with_borrow(|r| r.0.iter().map(|t| lua.create_table_from([("module", t.module.as_str()), ("name", &t.name), ("title", &t.title)])).collect::<mlua::Result<Vec<_>>>()))?)?;

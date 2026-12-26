@@ -35,7 +35,7 @@ It runs once when the module is turned on or the app starts, and returns a table
 - `undo(what)`: takes back what a tool did. When `run` returns a third value, the user gets an Undo button beside the second one, and
   that value comes back here. It is kept with the chat, so make it plain data, and check that it still fits. Optional.
 - `due(free)`: called every few seconds, for what should happen at a set time. Return nil, or `{id, title, say = text}` to have it said
-  aloud and announced beside the figure, or `{id, title, ask = text}` to have the assistant do it in a chat of its own, with every
+  aloud as a reminder and announced beside the figure (`tell = text`: the same, in just these words), or `{id, title, ask = text}` to have the assistant do it in a chat of its own, with every
   module's tools but yours; only when `free` is true. Note that it is done before you return it, or it comes again. Optional.
 - `due` may also return `{id, title, module = id, run = name}` to start what a program has ready (`app.triggers()`), without any model,
   and `free = true` beside `ask`, if the user has allowed the assistant to act then without asking.
@@ -56,6 +56,7 @@ A module with tools needs nothing more: once LLM is on, its tab gets a line to a
 | `ui:input(key, text, {hint, lines, width, most})` | the text now, and true if Enter ended it |
 | `ui:choice(key, value, {{value, name}, …}, {width})` | the value chosen from a list |
 | `ui:focus(key)` | puts the keyboard in that input |
+| `ui:copy(label, text)` | a button that copies the text |
 | `ui:row(left, right)` | functions; `right` is optional and stands at the right edge |
 | `ui:fold(key, label, part, {open})` | opened and closed by its label; `open` is how it is at first |
 | `ui:scroll(key, height, part)` | a long list in a place no higher than this |

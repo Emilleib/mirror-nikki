@@ -8,6 +8,7 @@ use mirror_nikki::modules::{Card, Module, Store};
 const HELP: &str = "mirror-nikki [FIGURE.iki] [--cut SHARE] [--fps N]    show the figure, or the one in that file
 mirror-nikki --quit                                  send away the one that is there
 mirror-nikki --talk                                  as if the microphone's button were pressed (Linux)
+mirror-nikki --mcp                                   an MCP server through which other programs ping the figure (see Pings)
 mirror-nikki --new NAME                              begin a module of your own
 mirror-nikki --check FOLDER [TOOL [ARGUMENTS]]       try a module out, without what it has kept
 
@@ -85,6 +86,7 @@ fn run() -> Result<(), Error> {
             println!("{}\nThe guide is README.md in the folder above it.", folder.display());
             return Ok(());
         }
+        ["--mcp"] => return mirror_nikki::modules::pings::Pings::new(&window::folder()).serve(),
         ["--check", folder, ref rest @ ..] if rest.len() < 3 => return check(folder, rest.first().copied(), rest.get(1).copied()),
         ["--with-me", _, ..] => {
             let rest: Vec<_> = std::env::args_os().skip(2).collect();

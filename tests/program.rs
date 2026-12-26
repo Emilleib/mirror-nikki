@@ -68,6 +68,7 @@ fn begin(h: &mut Hand, llm: &Pretend, tab: &str) {
 fn turn_on(h: &mut Hand) {
     h.click("More");
     h.click("Water glasses");
+    h.turn(-300.0); // what it says stands below it
     h.wait("It can: add, Read the count, sleep, die.");
     h.reach("Modules");
     h.click("Chat");
@@ -90,6 +91,8 @@ fn it_asks_and_acts() {
     let add = |n: i32| call("water_add", json!({"glasses": n}));
     let llm = pretend(vec![add(2), say("Two more."), add(3), say("As you like."), call("water_tell_count", json!({})), say("Two."), add(99), say("Too many."), add(1), say("Three now.")]);
     begin(&mut h, &llm, "more");
+    h.reach("Water glasses");
+    h.turn(-300.0);
     assert!(h.sees("A program of yours: python3 server.py. It can do anything on this computer that you can.") && !dir.join("data").exists(), "nothing ran unasked");
     turn_on(&mut h);
     h.desk.go("more");
@@ -170,8 +173,10 @@ fn slow_dead_and_changed_ones() {
     // Off and on again: another one runs, and the sleeper is gone.
     h.click("More");
     h.click("Water glasses");
+    h.turn(-300.0); // what it says stands below it
     h.until("gone", |_| !there());
     h.click("Water glasses");
+    h.turn(-300.0); // what it says stands below it
     h.wait("It can: add");
     h.reach("Modules");
     h.click("Chat");
@@ -181,6 +186,8 @@ fn slow_dead_and_changed_ones() {
     h.wait("It is gone.");
     assert!(told(&llm, 2)["tools"].is_null() || told(&llm, 2)["tools"].as_array().unwrap().is_empty());
     h.click("More");
+    h.reach("Water glasses");
+    h.turn(-300.0);
     h.wait("It does not work: it stopped (1): Error: gone for good");
 
     // Its own data may change, its files may not.
@@ -217,6 +224,7 @@ fn one_is_added_in_the_panel() {
     h.click("Add");
     h.reach("Modules");
     h.click("My Water, 2");
+    h.turn(-300.0); // what it says stands below it
     h.wait("It does not work: no-such-program is not installed on this computer, or cannot be found");
     let kept: Value = serde_json::from_slice(&std::fs::read(h.folder.join("modules/my-water-2/extra.json")).unwrap()).unwrap();
     assert_eq!(kept["command"], json!(["no-such-program", "a b", "--x"]));
@@ -261,6 +269,7 @@ fn undo_takes_it_back() {
     assert!(undo(&h).is_some());
     h.click("More");
     h.click("Water glasses");
+    h.turn(-300.0); // what it says stands below it
     h.reach("Modules");
     h.click("Chat");
     let at = undo(&h).unwrap();
@@ -317,6 +326,7 @@ fn work_in_the_background() {
     begin(&mut h, &llm, "more");
     h.click("More");
     h.click("Water glasses");
+    h.turn(-300.0); // what it says stands below it
     h.wait("It can: Bake, Quick, Ring, stir.");
     h.turn(-120.0);
     h.wait(": The oven is warm");

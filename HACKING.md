@@ -74,6 +74,9 @@ In more detail:
 - Schedule's scripts (`modules/scripts.rs`): plain files in the data folder's `automations/`, or where the user says. Each is allowed once, by
   the hash of its contents, in Chat or on the page, and a copy of exactly that is what runs; no model is needed for it. Only the app's own
   Schedule gets `app.scripts`, never a module of the user's.
+- Pings (`modules/pings.rs`, `modules/pings/`): `--mcp` is a small MCP server that the other program starts. It only leaves files in the data
+  folder's `pings/`, and reads the names that are expected from `kept/pings.json`; the module does the rest. A ping's words are another
+  program's: the assistant is given them only in a turn that asks before it acts. Only the app's own Pings gets `app.pings`.
 - What can grow long is searched, folded or scrolled: More shows a line for each module and the rest when it is opened. What a program may do
   is always shown before it is turned on.
 - MCP servers as modules (`modules/program.rs`): the app is the client, over stdin and stdout. They run on threads, so `chat/turn.rs` goes on when
