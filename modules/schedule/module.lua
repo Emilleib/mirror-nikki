@@ -642,10 +642,27 @@ end
 -- What small models get wrong most: a repetition nobody asked for, and five in the morning. Only for words in English, as others
 -- cannot be judged by these lists; and only once, so it can insist.
 local doubted
+local CHANGE = { "wear", "put", "change", "switch", "dress", "outfit", "clothes" }
+
+-- What the app has ready that a reminder about to be made speaks of: the outfit it says to put on, or a script by its name.
+local function meant(args, asked)
+  if args.kind ~= "remind" or says(asked or "", { "remind", "reminder" }) then return end
+  local text = plain(tostring(args.title or "") .. " " .. tostring(args.text or ""))
+  for _, it in ipairs(triggers()) do
+    local name = plain(it.name)
+    local outfit = it.module == "wardrobe" and name:match("^wear (.*)$")
+    if outfit and says(text .. " " .. (asked or ""), CHANGE) and text:find(outfit:gsub("s$", ""), 1, true) or not outfit and #name > 3 and text:find(name, 1, true) then return it.name end
+  end
+end
+
 local function check(args, asked)
-  if not asked or asked:find("[\128-\255]") then return end
   local doubt
-  if args["repeat"] and args["repeat"] ~= "once" and not says(asked, OFTEN) then
+  local name = meant(args, asked)
+  if name then
+    doubt = "a reminder only reads its text out, and nothing happens. To have it really done then, kind is run, with the text " .. name
+  elseif not asked or asked:find("[\128-\255]") then
+    return
+  elseif args["repeat"] and args["repeat"] ~= "once" and not says(asked, OFTEN) then
     doubt = "they did not say it should repeat, so repeat is probably once"
   elseif args.time and minutes(args.time) < 6 * 60 and not says(asked, NIGHT) then
     doubt = args.time .. " is in the night, so they probably mean the afternoon"
@@ -658,8 +675,8 @@ local function check(args, asked)
       doubt = "kind remind only reads the text out, word for word. If you must find something out or tell them more then, kind is do, with the text as your instruction"
     end
   end
-  if doubt and doubted ~= asked .. doubt then
-    doubted = asked .. doubt
+  if doubt and doubted ~= (asked or "") .. doubt then
+    doubted = (asked or "") .. doubt
     error("nothing scheduled yet: " .. doubt .. ". Call it again, corrected, or unchanged if you are sure", 0)
   end
 end
@@ -671,7 +688,7 @@ local function line(job)
   return text
 end
 
-local KIND = { about = "remind: only for a text that is complete already and is said to them word for word, such as 'Take the washing in'. do: for everything you must find out, look up, sum up, write or decide at that time, such as telling them what is on a list. You are given the text then and carry it out. run: starts a script that is saved already, or what else is listed as there to run, without you.", enum = { "remind", "do", "run" } }
+local KIND = { about = "remind: only reads a text out to them word for word, such as 'Take the washing in', and does nothing else. do: for everything you must find out, look up, sum up, write or decide at that time, such as telling them what is on a list. You are given the text then and carry it out. run: starts a script that is saved already, or what else is listed as there to run, without you.", enum = { "remind", "do", "run" } }
 local TEXT = "For remind, what is said to them. For do, what you must do then, complete in itself: you will be given nothing else. For run, only its name, exactly as listed."
 -- What they are asked before a job that acts by itself is made; reminders are not asked about.
 local FREELY = "It may then run without asking."
@@ -690,7 +707,7 @@ local function allow_seen(name, seen)
   scripts.allow(name, text)
 end
 local function leave(job, plan)
-  if job.kind == "remind" or job.kind == "do" and not app.asks() then return nil end
+  if job.kind == "remind" or job.kind == "do" and not app.asks() or job.module == "wardrobe" then return nil end -- clothes harm nobody
   local text = job.kind == "run" and job.module == SCRIPTS and waiting(job.text)
   if text then return ("Schedule %s with the script %s, %s\nThe script is new or has changed, so here it is. %s\n\n%s"):format(job.title, job.text, describe(plan):lower(), FREELY, text) end
   local act = job.kind == "run" and "It runs then without asking." or "It may act then without asking."

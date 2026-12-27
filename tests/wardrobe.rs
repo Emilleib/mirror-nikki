@@ -236,6 +236,40 @@ fn at_a_set_time() {
     h.picture("wardrobe-ran");
 }
 
+/// What small models do instead of a job that changes clothes: only a reminder of it, or changing at once.
+#[test]
+fn a_time_is_not_now() {
+    let mut h = begin("wardrobe-meant", json!({"wardrobe": "", "schedule": ""}));
+    h.desk.dress.looks.save_picture("idle", &picture([30, 60, 200])).unwrap();
+    work(&mut h);
+    write(&mut h, "Name, such as Pajamas", "Lab Coat");
+    h.click("Keep");
+    h.click("Nikki");
+    work(&mut h);
+    pass(6);
+    work(&mut h);
+    work(&mut h);
+    let card = find(&h.folder.join("modules")).0.into_iter().find(|c| c.id == "schedule").unwrap();
+    let schedule = Module::start(card, Store::File(h.folder.join("kept/other.json")), look("sky")).unwrap();
+    let job = |kind: &str, text: &str| json!({"title": "Morning", "kind": kind, "text": text, "repeat": "once", "time": "07:15"});
+    let add = |args: &Value, asked: &str| schedule.run_for("job_add", args, Some(asked), None);
+    let asked = "Lab coat tomorrow morning at 7:15, change into it";
+    let wrong = add(&job("remind", "Time for the lab coat"), asked).err().unwrap().to_string();
+    assert!(wrong.contains("kind is run, with the text Wear Lab Coat"), "{wrong}");
+    assert!(add(&job("remind", "Put on the lab coat"), "Lab coat um 7:15 für dich, bitte").is_err(), "in any language");
+    let right = job("run", "Wear Lab Coat");
+    assert_eq!(schedule.leave("job_add", &right, asked).unwrap(), None, "clothes need no leave");
+    assert!(add(&right, asked).unwrap().changed);
+    assert!(add(&job("remind", "Wear your lab coat"), "Remind me to wear my lab coat in the morning at 7:15").unwrap().changed, "a reminder is what they want");
+    assert!(add(&job("remind", "Wash the lab coat"), "In the morning at 7:15 I must wash it").unwrap().changed, "it is about something else");
+
+    let wardrobe = module(&h.folder);
+    let wear = |asked: &str| wardrobe.run_for("wardrobe_wear", &json!({"outfit": "Lab Coat"}), Some(asked), None);
+    assert!(wear("Put on the lab coat at 21:00").err().unwrap().to_string().contains("they named a time"));
+    assert_eq!(wardrobe.now().unwrap().lines().next(), Some("On show now: Nikki"));
+    assert!(wear("Put on the lab coat").unwrap().changed);
+}
+
 /// How long it takes with a real model, where MODEL names one.
 #[test]
 fn quickly() {
@@ -257,4 +291,49 @@ fn quickly() {
     }
     again(&mut h);
     h.picture("wardrobe-real");
+}
+
+/// Clothes at a set time with a real model, where LIVE names one of an Ollama on this computer; SAY has what is said, by lines.
+#[test]
+#[ignore]
+fn live() {
+    let (model, said) = (std::env::var("LIVE").unwrap(), std::env::var("SAY").unwrap());
+    for words in said.lines() {
+        let mut h = begin("wardrobe-live", json!({"wardrobe": "", "schedule": "", "tasks": "", "llm": "", "chat": ""}));
+        std::fs::write(h.folder.join("llm.json"), json!({"url": "http://localhost:11434/v1", "model": model}).to_string()).unwrap();
+        for (name, colour) in [("Lab Coat", [200, 200, 220]), ("Pajama", [220, 150, 160])] {
+            h.desk.dress.looks.save_picture("idle", &picture(colour)).unwrap();
+            work(&mut h);
+            write(&mut h, "Name, such as Pajamas", name);
+            h.click("Keep");
+        }
+        h.click("Nikki");
+        work(&mut h);
+        h.desk = Desk::new(&h.folder, Arc::new(|| ()));
+        h.desk.go("chat");
+        pass(6);
+        work(&mut h);
+        work(&mut h);
+        h.click("Write to Nikki…");
+        h.write(words);
+        h.click("Send");
+        let begun = std::time::Instant::now();
+        while !h.desk.talk.free() && begun.elapsed().as_secs() < 60 {
+            work(&mut h);
+            if h.desk.talk.asks() && h.sees("Allow") {
+                println!("  asked");
+                h.click("Allow");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        println!("SAID {words}");
+        let kept: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(h.folder.join("kept/schedule.json")).unwrap_or("{}".into())).unwrap();
+        for job in kept["jobs"].as_array().into_iter().flatten() {
+            println!("  JOB {} | {} | {} {}", job["kind"], job["text"], job["plan"]["repeat"], job["next"]);
+        }
+        let chats: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(h.folder.join("chats.json")).unwrap()).unwrap();
+        for l in chats["chats"][0]["lines"].as_array().unwrap().iter().skip(1) {
+            println!("  {}: {}", l["role"].as_str().unwrap(), l["text"].as_str().unwrap().replace('\n', " / "));
+        }
+    }
 }

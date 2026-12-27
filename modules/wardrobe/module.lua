@@ -25,6 +25,17 @@ local function wear(it)
   return before, kept and "What was on show is now in the wardrobe as " .. kept .. "." or nil
 end
 
+-- Small models change at once although a time was named, and call it done. Asked once, so that it can insist.
+local doubted
+local function check(asked)
+  if not asked or asked == doubted or not app.on("schedule") then return end
+  local text = " " .. asked:lower() .. " "
+  if text:find("%d:%d%d") or text:find("%d%s*[ap]%.?m") or text:find("tomorrow", 1, true) or text:find("every ", 1, true) or text:find(" at %d") then
+    doubted = asked
+    error("nothing changed yet: they named a time. For then, make a job with job_add: kind run, and as its text Wear and the outfit's name. Only if they want it now as well, call this again", 0)
+  end
+end
+
 local function small(ui, text, tone)
   ui:text(text, { small = true, tone = tone or "muted" })
 end
@@ -110,9 +121,10 @@ return {
   tools = {
     { name = "wardrobe_wear", about = "Change into another outfit, which also changes the colours of the panel.",
       args = { outfit = "Its name, exactly as listed." }, need = { "outfit" },
-      run = function(args)
+      run = function(args, asked)
         if not wardrobe then error("there is no wardrobe here", 0) end
         local it = wardrobe.find(args.outfit or "")
+        check(asked)
         if it.worn then return "nothing changed: " .. it.name .. " is on show already" end
         local before, news = wear(it)
         return "ok, now on show: " .. it.name .. (news and ". " .. news or ""), "Changed into " .. it.name .. (news and ". " .. news or ""), before and { id = before }
