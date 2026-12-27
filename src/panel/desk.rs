@@ -2,6 +2,7 @@
 use crate::panel::dress::{Colours, Dress};
 use crate::Error;
 use crate::modules::{Card, Kind, Module, Store, are_on, can_do, create_program, find, has, scripts, seconds, tick, words};
+use crate::modules::faces::{self, Showing};
 use crate::modules::program::{Program, Trigger};
 use crate::modules::wardrobe::{self, Wardrobe};
 use crate::notices::{self, Notices};
@@ -106,6 +107,7 @@ pub struct Desk {
     notices: Option<Notices>, // while that part is on
     waker: Option<Waker>, // the same
     woken: bool,
+    showing: Showing,
     pub talk: Talk,
     pub dress: Dress,
 }
@@ -119,7 +121,7 @@ impl Desk {
         });
         let settings = kept.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
         let _ = std::fs::remove_dir_all(folder.join("kept/running")); // copies of scripts that were cut off
-        let mut desk = Desk { looking: String::new(), open: BTreeMap::new(), begun: Vec::new(), outfits: Vec::new(), folder: folder.into(), settings, entries: Vec::new(), wrong: Vec::new(), trouble, wake: wake.clone(), adding: None, added: false, filling: BTreeMap::new(), next: 0, notices: None, waker: None, woken: false, talk: Talk::new(folder, wake.clone()), dress: Dress::new(folder, wake) };
+        let mut desk = Desk { looking: String::new(), open: BTreeMap::new(), begun: Vec::new(), outfits: Vec::new(), folder: folder.into(), settings, entries: Vec::new(), wrong: Vec::new(), trouble, wake: wake.clone(), adding: None, added: false, filling: BTreeMap::new(), next: 0, notices: None, waker: None, woken: false, showing: Showing::default(), talk: Talk::new(folder, wake.clone()), dress: Dress::new(folder, wake) };
         desk.talk.muted = desk.settings.muted;
         desk.search();
         desk.talk.parts(desk.has("listening"), desk.has("voice"));
@@ -237,6 +239,17 @@ impl Desk {
 
     fn wardrobe(&self) -> Option<&Wardrobe> {
         self.entries.iter().find_map(|e| if let Entry::On(m) = e { m.wardrobe.as_deref() } else { None })
+    }
+
+    /// The face to make now, how strong, and the gestures to begin.
+    pub fn face(&mut self) -> (Option<&str>, f64, Vec<String>) {
+        let speaking = self.talk.is_speaking();
+        let gestures = self.showing.work(self.talk.named(), speaking, std::time::Instant::now());
+        if !self.entries.iter().any(|e| matches!(e, Entry::On(m) if m.card.id == faces::ID && !m.card.own)) {
+            self.showing = Showing::default();
+            return (None, 1.0, Vec::new());
+        }
+        (self.showing.face(), self.showing.strength(), gestures)
     }
 
     /// Shows what was put on in the wardrobe.

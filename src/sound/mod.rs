@@ -103,6 +103,7 @@ struct State {
     waiting: AtomicU64, // sentences not yet said
     mouth: AtomicU32,
     trouble: Mutex<Option<String>>,
+    faces: Mutex<Vec<String>>, // that go with what is said by now
 }
 
 /// A word that is made ready at once, but waits to be said: a "Yes?" for whoever says the wake word and then pauses. The microphone
@@ -140,6 +141,7 @@ struct Order {
     batch: u64,
     text: String,
     gate: Option<Arc<Gate>>,
+    faces: Vec<String>,
 }
 
 /// Says sentences one after the other. The next one is made while one is said.
@@ -152,24 +154,34 @@ impl Speaker {
     pub fn new(voice: Voice, wake: Wake) -> Self {
         let state = Arc::new(State::default());
         let (text, texts) = channel::<Order>();
-        let (made, clips) = sync_channel::<(Order, Result<Clip, String>)>(0);
+        let (made, clips) = sync_channel::<(Order, Option<Result<Clip, String>>)>(0);
         let mine = state.clone();
         std::thread::spawn(move || for order in texts {
             if order.batch == mine.batch.load(Relaxed) {
-                let clip = voice(&order.text).and_then(|w| Clip::read(&w)).map_err(|e| e.to_string());
+                // One without words is only a face.
+                let clip = (!order.text.is_empty()).then(|| voice(&order.text).and_then(|w| Clip::read(&w)).map_err(|e| e.to_string()));
                 if made.send((order, clip)).is_err() {
                     return;
                 }
             }
         });
         let mine = state.clone();
-        std::thread::spawn(move || for (Order { batch, gate, .. }, clip) in clips {
+        std::thread::spawn(move || for (Order { batch, gate, faces, .. }, clip) in clips {
             while gate.as_ref().is_some_and(|g| g.is(HELD)) && batch == mine.batch.load(Relaxed) {
                 std::thread::sleep(LOOK);
             }
             if batch != mine.batch.load(Relaxed) {
                 continue;
             }
+            if !faces.is_empty() {
+                mine.faces.lock().unwrap().extend(faces);
+                wake();
+            }
+            let Some(clip) = clip else {
+                mine.waiting.fetch_sub(1, Relaxed);
+                wake();
+                continue;
+            };
             if clip.is_ok() && gate.as_ref().is_some_and(|g| !g.turn(GO, SAID)) {
                 mine.waiting.fetch_sub(1, Relaxed);
                 wake();
@@ -199,25 +211,26 @@ impl Speaker {
         Speaker { state, text }
     }
 
-    pub fn say(&self, text: String) {
-        self.order(text, None);
+    pub fn say(&self, text: String, faces: Vec<String>) {
+        self.order(text, None, faces);
     }
 
     /// Makes it ready, and says it once the gate opens, if it does.
     pub fn hold(&self, text: String) -> Arc<Gate> {
         let gate = Arc::new(Gate::default());
-        self.order(text, Some(gate.clone()));
+        self.order(text, Some(gate.clone()), Vec::new());
         gate
     }
 
-    fn order(&self, text: String, gate: Option<Arc<Gate>>) {
+    fn order(&self, text: String, gate: Option<Arc<Gate>>, faces: Vec<String>) {
         self.state.waiting.fetch_add(1, Relaxed);
-        let _ = self.text.send(Order { batch: self.state.batch.load(Relaxed), text, gate });
+        let _ = self.text.send(Order { batch: self.state.batch.load(Relaxed), text, gate, faces });
     }
 
     pub fn stop(&self) {
         self.state.batch.fetch_add(1, Relaxed);
         self.state.waiting.store(0, Relaxed);
+        self.state.faces.lock().unwrap().clear();
     }
 
     pub fn busy(&self) -> bool {
@@ -227,6 +240,11 @@ impl Speaker {
     /// How far her mouth is open: 0 to 1.
     pub fn mouth(&self) -> f32 {
         f32::from_bits(self.state.mouth.load(Relaxed))
+    }
+
+    /// The faces that go with the sentence it has come to. Told once.
+    pub fn faces(&self) -> Vec<String> {
+        std::mem::take(&mut self.state.faces.lock().unwrap())
     }
 
     pub fn trouble(&self) -> Option<String> {

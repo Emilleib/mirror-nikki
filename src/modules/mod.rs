@@ -1,4 +1,5 @@
 //! Modules written in Lua. Each has a Lua of its own, with no way to files, programs or the network but what `app` gives.
+pub mod faces;
 pub mod pings;
 pub mod program;
 pub mod scripts;
@@ -30,12 +31,13 @@ function pcall(...)
   return unpack(all, 1, all.n)
 end"#;
 
-const BUILT_IN: [(&str, &str, &str); 5] = [
+const BUILT_IN: [(&str, &str, &str); 6] = [
     ("tasks", include_str!("../../modules/tasks/extra.json"), include_str!("../../modules/tasks/module.lua")),
     ("schedule", include_str!("../../modules/schedule/extra.json"), include_str!("../../modules/schedule/module.lua")),
     (pings::ID, include_str!("../../modules/pings/extra.json"), include_str!("../../modules/pings/module.lua")),
     (wardrobe::ID, include_str!("../../modules/wardrobe/extra.json"), include_str!("../../modules/wardrobe/module.lua")),
     (music::ID, include_str!("../../modules/music/extra.json"), include_str!("../../modules/music/module.lua")),
+    (faces::ID, include_str!("../../modules/expressions/extra.json"), include_str!("../../modules/expressions/module.lua")),
 ];
 /// Names that are taken by the app itself.
 const PARTS: [&str; 8] = ["llm", "chat", "history", "voice", "listening", crate::notices::ID, crate::wake::ID, "more"];
@@ -830,6 +832,9 @@ impl Module {
         if card.id == music::ID && !card.own && store_is_file {
             app.set("music", lend_music(&lua, Music::new(), until.clone())?)?;
         }
+        if card.id == faces::ID && !card.own && store_is_file {
+            app.set("strength", lua.create_function(|_, strength: f64| Ok(faces::set_strength(strength)))?)?;
+        }
         if let Some(pings) = pings {
             app.set("pings", lend_pings(&lua, Rc::new(pings))?)?;
         }
@@ -1186,6 +1191,11 @@ fn app(lua: &Lua, store: Store, writes: Rc<Cell<u64>>) -> mlua::Result<Table> {
     })?)?;
     app.set("clock", lua.create_function(|_, ()| Ok(local_now()))?)?;
     app.set("on", lua.create_function(|_, id: String| Ok(ON.with_borrow(|on| on.contains(&id))))?)?;
+    app.set("face", lua.create_function(|_, name: String| Ok(faces::ask(&name)))?)?;
+    app.set("faces", lua.create_function(|lua, ()| {
+        let [faces, gestures] = faces::all().map(|some| some.into_iter().map(|(name, about)| lua.create_table_from([("name", name), ("about", about)])).collect::<mlua::Result<Vec<_>>>());
+        Ok((faces?, gestures?))
+    })?)?;
     app.set("asks", lua.create_function(|_, ()| Ok(READY.with_borrow(|r| r.1)))?)?;
     app.set("triggers", lua.create_function(|lua, ()| READY.with_borrow(|r| r.0.iter().map(|t| lua.create_table_from([("module", t.module.as_str()), ("name", &t.name), ("title", &t.title)])).collect::<mlua::Result<Vec<_>>>()))?)?;
     app.set("has", lua.create_function(|_, (text, words): (String, String)| Ok(has(&text, &words)))?)?;

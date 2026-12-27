@@ -1,4 +1,5 @@
 //! What she does by herself: blinking, breathing, looking about, and hair that follows.
+use crate::figure::face::Faces;
 use crate::figure::model::Rig;
 use crate::figure::pose::Params;
 
@@ -13,7 +14,7 @@ fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
 
-fn smoothstep(x: f64) -> f64 {
+pub fn smoothstep(x: f64) -> f64 {
     let t = x.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -268,6 +269,7 @@ pub struct Motion {
     before: Option<f64>,
     carried: f64,
     pub speaking: bool, // looks at the viewer
+    pub faces: Faces,
 }
 
 impl Motion {
@@ -280,7 +282,7 @@ impl Motion {
                 scale: r.output.scale, mass: r.mass, stiffness: r.stiffness, damping: r.damping, x: 0.0, v: 0.0,
             }
         });
-        Motion { idle: Idle::new(params, chance), swings: swings.collect(), before: None, carried: 0.0, speaking: false }
+        Motion { idle: Idle::new(params, chance), swings: swings.collect(), before: None, carried: 0.0, speaking: false, faces: Faces::default() }
     }
 
     /// Brings `params` to the time `now`, in milliseconds. The first call puts her at rest.
@@ -288,10 +290,12 @@ impl Motion {
         let first = self.before.is_none();
         let dt = (now - self.before.unwrap_or(now)).clamp(0.0, MAX_DT);
         self.before = Some(now);
+        self.faces.clear(params);
         if first {
             self.idle.rest(params);
         } else {
             self.idle.step(dt, self.speaking, params);
+            self.faces.step(dt, self.speaking, params);
         }
 
         self.carried += dt / 1000.0;

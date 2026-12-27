@@ -147,7 +147,9 @@ local function row(ui, task)
   if edit and edit.id == task.id then return editor(ui) end
   local done = task.status == "done"
   ui:row(function()
-    if ui:tick(done, nil, { round = true, help = done and "Not done after all" or "Done" }) ~= done then attempt(set, task.id, { status = done and "open" or "done" }) end
+    if ui:tick(done, nil, { round = true, help = done and "Not done after all" or "Done" }) ~= done then
+      if attempt(set, task.id, { status = done and "open" or "done" }) and not done then app.face("smile") end
+    end
     ui:column(function()
       ui:text(task.title, { strike = done, tone = done and "muted" or nil })
       if (task.due or "") ~= "" and not done then

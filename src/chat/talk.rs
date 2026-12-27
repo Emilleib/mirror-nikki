@@ -10,6 +10,7 @@ use crate::system::shortcut::{self, Shortcut};
 use crate::modules::has;
 use crate::panel::theme::{Look, color};
 use crate::modules::tick;
+use crate::modules::faces::Marks;
 use crate::modules::program::{End, Field, Given, Job as Work};
 use crate::chat::turn::{Brain, Hand, Line, Step, Turn, Undo, Who};
 use egui::{Id, Key, Label, Margin, Modifiers, Rect, RichText, ScrollArea, Sense, TextEdit, Ui, UiBuilder, vec2};
@@ -159,6 +160,7 @@ pub struct Talk {
     pressing: bool, // the next keys become the shortcut
     pub unfit: Option<String>, // why the shortcut does not work
     speaker: Option<Speaker>,
+    faces: Vec<String>, // named by what was said
     on: (bool, bool), // whether Listening and Voice are
     pub muted: bool,
     sure: Option<u64>, // the chat whose removal waits for a second click
@@ -217,7 +219,7 @@ impl Talk {
         let choice: Choice = read(&folder.join("llm.json"), &mut trouble);
         let chats = read(&folder.join("chats.json"), &mut trouble);
         let keys = KEYS.map(|k| std::fs::read_to_string(folder.join(k)).unwrap_or_default());
-        Talk { looking: String::new(), model_words: String::new(), folder: folder.into(), wake, form: choice.clone(), choice, keys, new_keys: Default::default(), last: Mind::default(), models: Vec::new(), job: None, result: None, finding: false, chats, draft: String::new(), turn: None, ends: Vec::new(), wished: 0, errand: None, errands: Vec::new(), unheard: None, undoing: Vec::new(), asks: BTreeMap::new(), listening: None, note: None, noted: None, pressing: false, unfit: None, speaker: None, on: (false, false), muted: false, sure: None, trouble, to: None }
+        Talk { looking: String::new(), model_words: String::new(), folder: folder.into(), wake, form: choice.clone(), choice, keys, new_keys: Default::default(), last: Mind::default(), models: Vec::new(), job: None, result: None, finding: false, chats, draft: String::new(), turn: None, ends: Vec::new(), wished: 0, errand: None, errands: Vec::new(), unheard: None, undoing: Vec::new(), asks: BTreeMap::new(), listening: None, note: None, noted: None, pressing: false, unfit: None, speaker: None, faces: Vec::new(), on: (false, false), muted: false, sure: None, trouble, to: None }
     }
 
     pub fn ready(&self) -> bool {
@@ -390,7 +392,27 @@ impl Talk {
             return;
         }
         let speaker = self.speaker();
-        sentences.into_iter().for_each(|s| speaker.say(s));
+        sentences.into_iter().for_each(|s| speaker.say(s, Vec::new()));
+    }
+
+    /// What a reply says, with its faces: each comes with its sentence, or at once if nothing is said aloud.
+    fn say_with(&mut self, sentences: Vec<String>, marks: &Marks) {
+        let audible = self.audible();
+        for (text, faces) in sentences.iter().map(|s| marks.split(s)) {
+            let text = text.trim();
+            if !audible {
+                self.faces.extend(faces);
+            } else if !text.is_empty() || !faces.is_empty() {
+                self.speaker().say(text.into(), faces);
+            }
+        }
+    }
+
+    /// The faces and gestures that were named since the last time.
+    pub fn named(&mut self) -> Vec<String> {
+        let mut faces = std::mem::take(&mut self.faces);
+        faces.extend(self.speaker.as_ref().map(Speaker::faces).unwrap_or_default());
+        faces
     }
 
     fn speaker(&mut self) -> &Speaker {
@@ -483,7 +505,7 @@ impl Talk {
                 errand.acted |= turn.has_acted();
             }
             self.add(id, lines);
-            self.say(std::mem::take(&mut turn.aloud));
+            self.say_with(std::mem::take(&mut turn.aloud), &turn.marks);
             if turn.session.is_some() && let Some(chat) = self.chats.chats.iter_mut().find(|c| c.id == id) && chat.session != turn.session {
                 chat.session = turn.session.clone();
                 self.keep_chats();
@@ -722,6 +744,7 @@ impl Talk {
     fn tell(&mut self, text: String, modules: &[Hand]) {
         self.stop();
         self.note = None;
+        self.faces = vec![String::new()]; // what they say now may be of another kind
         self.begin("user", text, self.chats.now, modules);
     }
 
@@ -839,7 +862,7 @@ impl Talk {
             }
         }
         if let Some((_, turn)) = self.turn.as_ref().filter(|t| t.0 == chat.id) {
-            match turn.live.trim() {
+            match turn.marks.shown(&turn.live).trim() {
                 "" if !turn.leaves.is_empty() => {}
                 "" => drop(ui.label(RichText::new(if turn.doing.is_empty() { "…".into() } else { format!("{}…", turn.doing) }).color(color(look.muted)))),
                 text => say(ui, "assistant", text),

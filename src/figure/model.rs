@@ -1,4 +1,4 @@
-//! The .iki file: what of it is drawn and moved. Clips, expressions and hair chains are not read yet; without them it stands and moves all the same.
+//! The .iki file: what of it is drawn and moved. Loops and hair chains are not read; without them it stands and moves all the same.
 use crate::Error;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -197,6 +197,10 @@ pub struct Model<'a> {
     pub deformers: Vec<Deformer>,
     #[serde(default)]
     pub physics: Vec<Rig>,
+    #[serde(default)]
+    pub expressions: serde_json::Value, // both are for `face.rs`, which takes of them what it can
+    #[serde(default)]
+    pub motions: serde_json::Value,
 }
 
 impl<'a> Model<'a> {

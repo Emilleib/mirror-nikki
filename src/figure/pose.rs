@@ -35,6 +35,7 @@ pub struct Params {
     pub max: Vec<f64>,
     pub rest: Vec<f64>,
     pub value: Vec<f64>,
+    pub over: Option<(usize, f64)>, // one that goes further than its range, and by how much; only what bends follows it
 }
 
 impl Params {
@@ -46,6 +47,7 @@ impl Params {
             max: list.iter().map(|p| p.max).collect(),
             value: rest.clone(),
             rest,
+            over: None,
         }
     }
 
@@ -140,7 +142,12 @@ impl Bend {
                 add(out, &k.offsets[0], 1.0);
                 continue;
             }
-            let (i, t) = between(&k.values, params.get(k.at));
+            let (i, mut t) = between(&k.values, params.get(k.at));
+            if let Some((at, by)) = params.over
+                && k.at == Some(at)
+            {
+                t += by / (k.values[i + 1] - k.values[i]);
+            }
             add(out, &k.offsets[i], 1.0 - t);
             add(out, &k.offsets[i + 1], t);
         }

@@ -39,6 +39,19 @@ impl Shown {
         }
     }
 
+    /// Makes this face and begins these gestures, as far as it has them.
+    pub fn express(&mut self, (face, strength, gestures): (Option<&str>, f64, Vec<String>)) {
+        if let Shown::Rig(f) = self {
+            f.motion.faces.wear(face, strength);
+            gestures.iter().for_each(|g| f.motion.faces.gesture(g));
+        }
+    }
+
+    /// The faces and gestures it has.
+    pub fn faces(&self) -> [Vec<(String, String)>; 2] {
+        if let Shown::Rig(f) = self { f.motion.faces.names() } else { Default::default() }
+    }
+
     /// Moves it to `now` (milliseconds); whether that shows by `least` pixels in a window of this size.
     pub fn moved(&mut self, now: f64, size: (usize, usize), least: f32) -> bool {
         match self {

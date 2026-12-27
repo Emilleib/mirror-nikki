@@ -30,7 +30,7 @@ fn said_and_heard() {
     let asked = Arc::new(Mutex::new(Vec::new()));
     let made = asked.clone();
     let speaker = Speaker::new(Box::new(move |text| { made.lock().unwrap().push(text.to_string()); Ok(wav(&tone(if text == "a" { 0.4 } else { 3.0 }))) }), Arc::new(|| ()));
-    ["a", "b", "c", "d"].iter().for_each(|t| speaker.say(t.to_string()));
+    ["a", "b", "c", "d"].iter().for_each(|t| speaker.say(t.to_string(), Vec::new()));
     std::thread::sleep(Duration::from_millis(1100));
     assert!(speaker.busy() && speaker.mouth() > 0.3, "{}", speaker.mouth());
     speaker.stop();
@@ -46,7 +46,7 @@ fn said_and_heard() {
     assert!(ears.join().unwrap().is_none());
 
     let speaker = Speaker::new(Box::new(|_| Err("no such voice".into())), Arc::new(|| ()));
-    speaker.say("x".into());
+    speaker.say("x".into(), Vec::new());
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!((speaker.trouble().as_deref(), speaker.busy()), (Some("no such voice"), false));
 }

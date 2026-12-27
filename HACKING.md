@@ -20,7 +20,7 @@ In `src/`, which the names below leave out:
 In more detail:
 
 - `figure/model.rs` reads and checks an `.iki`; `figure/pose.rs` bends it; `figure/motion.rs` moves it. Ported from @ikijs/engine 0.16.0 (MIT).
-  Not there yet, and refused with a reason where it matters: clips, expressions, hair chains, occlusion, non-PNG textures.
+  Not there yet, and refused with a reason where it matters: loops, hair chains, occlusion, non-PNG textures.
 - `figure/raster.rs` draws on the processor, front to back, eight pixels at a time with AVX2, else one. Each piece's
   triangles first note which texel every pixel wants, and a whole row is then read at once: they are only a few pixels wide.
   OpenGL was left out on purpose: the driver alone took 90 MB here (Mesa, AMD), and the figure takes 9.
@@ -85,6 +85,13 @@ In more detail:
   it when another is put on. What is hidden from below is one value in `look/look.json` for every look, and no part of an outfit. A look that is in no outfit is kept first, so changing never loses one. Schedule starts them as `Wear NAME`,
   without a model. What is removed last stays in `wardrobe/removed/`, for Undo; Nikki, who has no files, is only marked as not wanted.
   Only the app's own Wardrobe gets `app.wardrobe`.
+  Small models take a reminder for the deed, or change at once although a time was named: both modules refuse that once and name the right call.
+  `LIVE=MODEL SAY='...' cargo test --profile quick --test wardrobe live -- --ignored --nocapture` tries sentences with a real one.
+- Expressions (`figure/face.rs`, `modules/faces.rs`, `modules/expressions/`): the faces and gestures are the model's own (`expressions` and `motions` of the `.iki`),
+  laid over what it does by itself. The mouth's bend may go to three times what the model has, as nobody would see it otherwise; shut eyes and a dropped jaw
+  go back after two seconds; the voice always has the mouth. The assistant writes `[smile]` before a sentence, which costs no extra call. `chat/turn.rs`
+  takes the marks out, and the speaker tells of each when its sentence begins. Pictures have no faces, so nothing is said of them to the model then.
+  `cargo run --profile quick --example faces` draws them all; `LIVE=MODEL WHO='a character' cargo test --profile quick --test faces live -- --ignored --nocapture` shows what a real model makes of them.
 - Music (`music/`, `modules/music/`): the players that are open, over D-Bus (MPRIS) on Linux and through Windows' own list of media sessions.
   A thread of its own talks to them, so one that hangs holds up nobody; nothing is asked while neither the page nor the assistant wants it.
   Not on macOS, which has no public way. Only the app's own Music gets `app.music`. Wine has no such list: on Windows only the refusal is

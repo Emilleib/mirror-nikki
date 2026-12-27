@@ -11,6 +11,7 @@ you turn on what you want:
 - **Schedule**: reminders, scripts and small jobs at set times
 - **Pings**: Claude Code, or any program that speaks MCP, says when something is done; tell your companion beforehand what to do then, or if no word comes in time
 - **Wardrobe**: several looks to change between, each with its colours: with a click, by asking, or at set times with Schedule
+- **Expressions**: smiles, worried looks and nods that go with what is said, as your companion's character would make them
 - **Music**: what a player or browser plays, with buttons to pause and skip, or by asking (Linux and Windows)
 - **LLM** and **Chat**: any service that speaks OpenAI's API, one on your own computer too, or Claude Code
 - **History**: several chats, kept and listed

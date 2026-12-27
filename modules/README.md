@@ -70,6 +70,7 @@ A module with tools needs nothing more: once LLM is on, its tab gets a line to a
 - `app.triggers()`: what programs can start at a set time, as a list of `{module, name, title}`. `app.asks()`: whether the assistant has
   anything that asks the user before it acts.
 - `app.has(text, words)`: whether all these words are in the text, whatever their case; for a search field above a long list.
+- `app.face(name)`: the figure makes that face or gesture for a moment, such as `"smile"`, `"sad"` or `"nod"`, if Expressions is on and it has it. `app.faces()` gives the ones it has, the faces and the gestures, each `{ name, about }`.
 - `app.on(id)`: whether that module is on, such as `"tasks"`; `"chat"` means that there is an assistant.
 
 `print` writes to stderr. Lua is 5.4 with `string`, `table`, `math` and `utf8`; there is no `io`, `os`, `require` or `load`.

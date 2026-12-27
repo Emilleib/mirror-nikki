@@ -1,5 +1,6 @@
 //! The figure as a whole: read from a file, moved by time, drawn at a size.
 use crate::Error;
+use crate::figure::face::Faces;
 use crate::figure::model::{Model, data_url};
 use crate::figure::motion::{Chance, Motion};
 use crate::figure::pose::{Body, Params};
@@ -46,7 +47,8 @@ impl Figure {
         let pictures = std::mem::take(&mut model.textures).iter().map(|t| data_url(&t.source)).collect::<Result<Vec<_>, _>>()?;
         let sizes = pictures.iter().map(|p| png_size(p)).collect::<Result<Vec<_>, _>>()?;
         let params = Params::new(&model.parameters);
-        let motion = Motion::new(std::mem::take(&mut model.physics), &params, chance);
+        let mut motion = Motion::new(std::mem::take(&mut model.physics), &params, chance);
+        motion.faces = Faces::new(&model.expressions, &model.motions, &params);
         let mut body = Body::from_model(model, &sizes, &params);
         body.pose(&params);
         let mut points = body.pieces.iter().filter(|p| p.opacity > 0.0).flat_map(|p| p.points.chunks_exact(2));
@@ -121,7 +123,7 @@ impl Figure {
     /// it was last drawn in a window this high. Posing costs a fiftieth of drawing.
     pub fn moved(&mut self, now: f64, h: usize, least: f32) -> bool {
         self.motion.update(now, &mut self.params);
-        self.params.set(self.mouth_at, self.mouth);
+        self.params.set(self.mouth_at, self.motion.faces.mouth(self.mouth));
         self.body.pose(&self.params);
         let far = least * (self.bounds.height * (1.0 + HEADROOM)) as f32 / h as f32;
         let mut shown = self.shown.iter();

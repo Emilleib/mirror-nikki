@@ -198,6 +198,7 @@ pub fn show(wishes: &Wishes) -> Result<(), Error> {
         }
         let talk = &window.desk.talk;
         figure.set(Doing { mouth: talk.mouth() as f64, speaking: talk.is_speaking(), listening: talk.is_listening(), thinking: talk.is_thinking() });
+        figure.express(window.desk.face());
         if !window.open && panel.take().is_some() {
             window.screen.hide(Who::Panel)?;
             window.stale = true;
@@ -247,7 +248,7 @@ fn read_or_nikki(desk: &mut Desk, area: Area, density: f64) -> Result<Shown, Err
     read(desk, area, density).or_else(|err| {
         desk.dress.failed(&err);
         nikki(area.height as f64 * SHARE * density, 0.0, Chance(1))
-    })
+    }).inspect(|figure| mirror_nikki::modules::faces::can(figure.faces()))
 }
 
 enum Heard {
