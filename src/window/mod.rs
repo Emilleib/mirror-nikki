@@ -18,6 +18,7 @@ use mirror_nikki::figure::looks::{Shown, nikki};
 use mirror_nikki::Error;
 use mirror_nikki::figure::motion::Chance;
 use mirror_nikki::figure::pictures::Doing;
+use mirror_nikki::system::aside::{Aside, Next};
 use mirror_nikki::system::place::{Area, Spot, left_side, nearest, place, settle};
 use mirror_nikki::panel::theme::Look;
 use std::path::PathBuf;
@@ -26,6 +27,8 @@ use std::time::{Duration, Instant};
 const SHARE: f64 = 0.42; // her height, of the screen's
 const VISIBLE: f32 = 0.02; // pixels she must have moved to be drawn again
 const FAST: f32 = 0.15; // and to be drawn twice in a row; while she only drifts, every other look is enough
+const FAINT: f32 = 0.12; // how much of her is left while she steps aside
+const FADE: f32 = 0.15; // seconds that takes
 const DRAG: i32 = 4; // pixels before a press is a drag
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -86,6 +89,8 @@ struct Window {
     pointer: (i32, i32),
     top: bool,
     drag: Option<Drag>,
+    aside: Option<Aside>, // clicks go through her
+    seen: f32, // how much of her is, from FAINT to 1
     stale: bool, // something besides her has changed
     desk: Desk,
     open: bool, // whether the panel is there
@@ -119,11 +124,13 @@ pub fn show(wishes: &Wishes) -> Result<(), Error> {
     let mut stamp = desk.dress.looks.stamp;
     let at = place(spot.as_ref(), figure.aspect(), area, screen.tall(area) * SHARE);
     screen.show(Who::Figure, at, density)?;
-    let mut window = Window { screen, at, density, areas, spot, file, hover: false, pointer: (-1, -1), top: true, drag: None, stale: true, desk, open: false, named: None, ear: None };
+    let mut window = Window { screen, at, density, areas, spot, file, hover: false, pointer: (-1, -1), top: true, drag: None, aside: None, seen: 1.0, stale: true, desk, open: false, named: None, ear: None };
     let mut panel: Option<Panel> = None;
     let start = Instant::now();
     let pause = Duration::from_secs_f64(1.0 / wishes.fps);
     let mut next = start;
+    let mut drawn = start;
+    let mut looked = start; // for the pointer, while she steps aside
     let mut keys = None; // the shortcut as it is registered
     let mut rested = true; // she was not drawn at the last look
     loop {
@@ -134,7 +141,15 @@ pub fn show(wishes: &Wishes) -> Result<(), Error> {
                 }
                 continue;
             }
+            if let (Told::Move(Who::Figure, _, at), Some(aside)) = (&told, &mut window.aside) && aside.felt(start.elapsed(), *at) {
+                window.screen.through(true, window.at, window.density)?;
+            }
             match window.hear(told)? {
+                Heard::Aside => {
+                    window.aside = Some(Aside::new(start.elapsed()));
+                    (window.hover, window.stale) = (false, true);
+                    window.screen.through(true, window.at, window.density)?;
+                }
                 Heard::Tab(tab) => {
                     let tab = tab.unwrap_or_else(|| window.desk.tab().to_string());
                     window.open = !(window.open && window.desk.tab() == tab);
@@ -204,9 +219,32 @@ pub fn show(wishes: &Wishes) -> Result<(), Error> {
             window.stale = true;
         }
         let now = Instant::now();
+        let mut soon = None; // while she steps aside, the pointer cannot wait for the next picture
+        if let Some(aside) = &mut window.aside {
+            let so_far = start.elapsed();
+            let next = if !window.screen.sure() {
+                aside.unknown(so_far)
+            } else if now - looked >= Duration::from_millis(100) {
+                looked = now;
+                aside.known(so_far, window.screen.pointer()?, window.at)
+            } else {
+                Next::Stay
+            };
+            soon = (!window.screen.sure()).then(|| aside.wait(so_far));
+            match next {
+                Next::Stay => {}
+                Next::Feel => window.screen.through(false, window.at, window.density)?,
+                Next::Back => window.come_back()?,
+            }
+        }
         let busy = window.screen.busy(Who::Figure);
         if now >= next && !busy {
             let (_, w, h) = window.screen.canvas(Who::Figure);
+            let (step, to) = ((now - drawn).as_secs_f32() / FADE, if window.aside.is_some() { FAINT } else { 1.0 });
+            let seen = window.seen + (to - window.seen).clamp(-step, step);
+            window.stale |= seen != window.seen;
+            window.seen = seen;
+            drawn = now;
             let moved = figure.moved(start.elapsed().as_secs_f64() * 1000.0, (w, h), if rested || wishes.fps < 45.0 { VISIBLE } else { FAST });
             rested = !(moved || window.stale);
             if moved || window.stale {
@@ -216,7 +254,7 @@ pub fn show(wishes: &Wishes) -> Result<(), Error> {
         }
         let wait = if window.screen.busy(Who::Figure) { Duration::from_secs(1) } else { next.saturating_duration_since(Instant::now()) };
         let wait = panel.as_ref().and_then(|p| p.wait(&window.screen)).map_or(wait, |w| w.min(wait));
-        window.screen.wait(wait)?;
+        window.screen.wait(soon.map_or(wait, |s| wait.min(s)))?;
     }
 }
 
@@ -255,6 +293,7 @@ enum Heard {
     Nothing,
     Tab(Option<String>), // open this one, or the last
     Moved,
+    Aside,
     Screens,
     Close,
 }
@@ -293,6 +332,13 @@ impl Window {
         self.stale |= (at.width, at.height, density) != (self.at.width, self.at.height, self.density);
         (self.at, self.density) = (at, density);
         self.screen.move_to(Who::Figure, at, density)
+    }
+
+    /// Ends stepping aside.
+    fn come_back(&mut self) -> Result<(), Error> {
+        self.aside = None;
+        self.stale = true;
+        self.screen.through(false, self.at, self.density)
     }
 
     /// The buttons beside her head, on the side with room: how large, and where from the left.
@@ -335,6 +381,8 @@ impl Window {
         let spot = |(x, y): (f32, f32)| (x as i32, y as i32);
         match told {
             Told::Redraw(_) => self.stale = true,
+            Told::Leave(_) | Told::Move(..) | Told::Button { .. } if self.aside.is_some() => {} // on its way before clicks went through
+            Told::Button { button: egui::PointerButton::Secondary, down: false, .. } if self.drag.is_none() => return Ok(Heard::Aside),
             Told::Leave(_) => self.hover = false,
             Told::Move(_, at, root) => {
                 self.hover = true;
@@ -403,7 +451,13 @@ impl Window {
     fn draw(&mut self, figure: &mut Shown) -> Result<(), Error> {
         let (pixels, w, h) = self.screen.canvas(Who::Figure);
         figure.show(w, h, pixels);
-        if (self.hover || self.ear.is_some() || (self.desk.talk.asks() || self.desk.talk.unheard.is_some()) && !self.open) && self.drag.as_ref().is_none_or(|d| !d.moved) {
+        if self.seen < 1.0 {
+            let part = (self.seen * 256.0) as u32;
+            for pixel in pixels.iter_mut().filter(|p| **p != 0) { // two of the four bytes at a time
+                *pixel = ((*pixel & 0xff00ff) * part >> 8 & 0xff00ff) | ((*pixel >> 8 & 0xff00ff) * part & 0xff00ff00);
+            }
+        }
+        if self.aside.is_none() && (self.hover || self.ear.is_some() || (self.desk.talk.asks() || self.desk.talk.unheard.is_some()) && !self.open) && self.drag.as_ref().is_none_or(|d| !d.moved) {
             let (size, left) = self.buttons();
             let px = |v: i32| (v as f64 * self.density).round() as i32;
             let under = if self.hover { self.button_at(self.pointer) } else { None };

@@ -4,7 +4,8 @@ A 2D face for the agent you already have. Or just a quiet companion on your desk
 
 <img src="assets/front.png" alt="Nikki, with teal hair and a diary that has a little mirror on its cover, beside the chat page" width="640">
 
-The figure stands on your desktop, blinks, breathes and looks about. Drag it where you like. A click opens a small panel, and under **More**
+The figure stands on your desktop, blinks, breathes and looks about. Drag it where you like. If it covers something you need, right-click it: it goes faint and lets clicks
+through, and is back once the pointer leaves. A click opens a small panel, and under **More**
 you turn on what you want:
 
 - **Tasks**: a list with days

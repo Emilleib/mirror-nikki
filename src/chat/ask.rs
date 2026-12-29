@@ -234,6 +234,39 @@ pub fn reminder(text: &str) -> String {
     vary(&["Don't forget: {}", "Just a reminder: {}", "It's time: {}", "You wanted me to remind you: {}"]).replace("{}", text)
 }
 
+/// Asks a small model for the few words before a reminder. It gets examples and no character, which makes small models solemn.
+pub fn lead(text: &str) -> Vec<serde_json::Value> {
+    let system = "The time for a reminder has come. A friend in the room says one short sentence first, and then the reminder itself is read out as it was written. \
+        You write only that first sentence: ten words at most, everyday words, a dry little joke about the thing itself. \
+        Do not repeat the reminder, and add nothing to it: no time, no name, no reason. Never say that it was done. Nothing solemn or poetic, no endearments.";
+    let mut order = vec![serde_json::json!({"role": "system", "content": system})];
+    let shown = [("Water the fern", "The fern has filed a complaint."), ("Call the plumber at nine", "That tap will not talk itself out of it."), ("Take the bread out", "Something smells almost finished."), ("Meeting in ten minutes", "Time to look awake."),
+        ("Stretch your back", "Your spine would like a word."), ("Send Ann the drawings", "Those drawings are not going to walk there."), ("Vitamins", "Down the hatch, then.")];
+    for (its, words) in shown {
+        order.extend([serde_json::json!({"role": "user", "content": its}), serde_json::json!({"role": "assistant", "content": words})]);
+    }
+    order.push(serde_json::json!({"role": "user", "content": text}));
+    order
+}
+
+/// Those words, if they can be used. What follows in a new line is the reminder once more.
+pub fn fit(words: &str, text: &str) -> Option<String> {
+    let words = words.trim().lines().next()?.trim_matches(['"', '“', '”', '*', ' ']);
+    let good = (4..=90).contains(&words.chars().count()) && !words.contains([':', '[', '{', '<']) && !words.contains(|c: char| c.is_ascii_digit()) && !words.to_lowercase().contains(text.trim_matches(['.', ' ']).to_lowercase().as_str());
+    good.then(|| if words.ends_with(['.', '!', '?', '…']) { words.into() } else { format!("{words}.") })
+}
+
+/// What a small model is told when it tells how a job went.
+pub fn reporter(name: &str) -> String {
+    format!("You are {name}, the assistant of the person you talk to. You gave a job to a program for them, and now it sends you its report. In the report \"I\" is the program and \"you\" is the person.\n\
+        Tell the person how it went, in one to three short plain sentences, as said aloud. First whether it worked. Then what failed, was left undone or must be done by them, if the report says so; if it asks something, ask them that, with the choices. \
+        Call the program \"it\". Say only what the report says, and doubt nothing in it. No markdown, no greeting, nothing about yourself.\n\n\
+        To show how, from other days:\n\
+        Report: I sorted the 300 photos by year. Four have no date, so I left them where they were.\nYou: The photos are sorted by year. Four of them have no date, so those stayed where they were.\n\
+        Report: The page is written. I could not print it: the printer is out of paper. Add some and press Print.\nYou: The page is written, but it isn't printed, because the printer is out of paper. Add some and press Print.\n\
+        Report: I changed nothing yet. The lamp flickers because of the switch or the bulb. Which should I replace first?\nYou: It found two suspects for the flickering, the switch and the bulb, and it hasn't changed anything yet. Which should it replace first?")
+}
+
 /// To someone who said the wake word and nothing more.
 pub fn hail() -> &'static str {
     vary(&["Yes?", "I'm listening.", "Go ahead."])
@@ -304,6 +337,10 @@ mod tests {
         assert!(phrase(&"word ".repeat(90), ASKS[0]).len() < 120);
         assert!(tool("Water glasses: Add").contains("use Water glasses to add"));
         assert!(reminder("Water the fern").ends_with(": Water the fern"));
+        assert_eq!(fit("\"The fern has been patient\"\nWater the fern", "Water the fern").as_deref(), Some("The fern has been patient."));
+        for bad in ["", "At 17:00 then.", "Lead: The fern.", "A small thing. Water the fern.", &"so ".repeat(40)] {
+            assert_eq!(fit(bad, "Water the fern"), None, "{bad}");
+        }
         assert!(ended("Check disk", Ok("96% full")).ends_with(". 96% full") && ended("Check disk", Err("no such script")).contains("didn't work. no such"));
         assert_eq!(wish("Oven", "Which cake?"), "Which cake?");
         assert!(wish("Claude work", "May I? Run git push").to_lowercase().contains("run git push"));

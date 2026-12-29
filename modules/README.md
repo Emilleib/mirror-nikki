@@ -92,7 +92,14 @@ exists. Its folder has an `extra.json` and no `module.lua`:
 
 - `command`: what starts it, from this folder. `env` is optional. The user can also add one that exists under More, Add an MCP program.
 - It runs beside the app while it and Chat are on, with all of the user's rights. Do no more than `about` says.
-- It has no tab. The assistant gets its tools in Chat. Return short, plain text; it may be spoken aloud. Small models make mistakes,
+- With an `icon` (above) it has a tab, with its buttons and settings. A tool named `page`, without arguments and quick, gives a text to stand
+  there, for the user alone; it is called every few seconds while the tab is open. Without an icon, all of that is under More.
+- For a tab like a terminal, offer two tools that the assistant does not get. `console` returns, beside an empty text,
+  `"_meta": {"console": {"version": 7, "folder": "~/work", "busy": false, "lines": [{"own": true, "at": "15:30", "folder": "~", "command": "ls",
+  "output": "...", "end": "exit code 2"}]}}`: `own` if the user entered it, `end` only if something went wrong, and `busy` while the last
+  line is still at work. It is called twice a second with the `version` the tab has; leave the `_meta` out if that is still so. `enter` gets
+  `{"text": ...}`, what the user typed, or `{"stop": true}`; it answers at once, with an error if it cannot be run.
+- The assistant gets its tools in Chat. Return short, plain text; it may be spoken aloud. Small models make mistakes,
   so check the arguments and answer with an error that says what to fix.
 - Every use of a tool is put before the user first, unless they let the program act freely. Tools that change nothing should say
   `"annotations": {"readOnlyHint": true}`; those are not asked about.
@@ -109,7 +116,8 @@ exists. Its folder has an `extra.json` and no `module.lua`:
 - With `"asked": true` in `extra.json`, every call has the user's own words in `_meta.asked`, to check that the assistant does what was
   meant. Without it they are not passed on.
 - To let the user set something, such as a key: `"settings": [{"name": "API_KEY", "title": "Key", "hint": "...", "kind": "secret"}]` in
-  `extra.json`. It becomes a field under More, and an environment variable of that name. `kind` is `text`, `lines` or `secret`. Changing
+  `extra.json`. It becomes a field in its tab or under More, and an environment variable of that name. `kind` is `text`, `lines`, `secret`,
+  or `choice` with `"options": ["Often", "Rarely"]`, where the first is the usual one. Changing
   one starts the program anew. They are kept in a file only this account can read, not encrypted.
 - To ask the user something midway, send the request `elicitation/create`. The first line of its message is the heading, and is said aloud,
   so write it as one would say it to a friend: `Should I open a window? It's warm in here.` If it begins with `May I? ` and a verb
@@ -117,6 +125,10 @@ exists. Its folder has an `extra.json` and no `module.lua`:
 - `notifications/progress` with a `message` shows what it is at, and gives the call another 2 minutes.
 - `notifications/message` with a text as `data` and a level from `info` up stands below the module's name under More, with the time.
   From `notice` up it is also said aloud, or announced beside the figure if there is no voice. It is kept nowhere and no model sees it.
+- To have the assistant begin a talk, send as `data` `{"chat": "say", "message": "...", "about": "..."}`: it says the message, and `about` tells it
+  alone what that refers to, in case they answer. `{"chat": "ask", "message": "..."}` has it find its own words for what the message
+  describes. This is small talk: it is forgotten half an hour after its last word, unless it leads to something, or they press Keep. Nothing
+  comes of it while the app is muted, or while they are in a chat already; `"now": true` beside a `say` is for one they have just asked for.
 - Two tools, not offered to the assistant, let Schedule start something at a set time: `triggers` returns a JSON list of
   `{"name", "title"}` as its text, and `trigger` gets `{"name": ...}`. Nobody is there then, so only start what the user has allowed
   before. Its text is said aloud; an empty one is no news. A result with `"_meta": {"schedule": {"title", "at", "trigger"}}`, with `at` as
@@ -124,7 +136,7 @@ exists. Its folder has an `extra.json` and no `module.lua`:
 - `_meta.schedule` of a call says whether Schedule is on. `_meta.alone` says that a scheduled job uses the tool: the user has allowed it
   to act without asking, and is not there.
 - `"_meta": {"asks": true}` on a tool that puts it before the user itself, with `elicitation/create`, so that they are not asked twice.
-- `"_meta": {"button": "Name"}` on a tool without arguments gives the user a button for it under More. Pressing it is leave enough.
+- `"_meta": {"button": "Name"}` on a tool without arguments gives the user a button for it, in its tab or under More. Pressing it is leave enough.
 - A tool that takes long says `"_meta": {"background": true}` in the list. The chat goes on meanwhile, with a Stop button beside what
   it is at, and the assistant is told how it ended. If the app is closed first, the work ends too. An argument named `title` names it.
 - `mirror-nikki --check FOLDER [TOOL [ARGUMENTS]]` starts it and tries it, here with its real data.

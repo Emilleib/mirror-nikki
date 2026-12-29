@@ -6,6 +6,7 @@ use crate::modules::Card;
 use crate::chat::service::Wake;
 use crate::chat::turn::{Done, Undo};
 use crate::system::{self, Group};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -18,11 +19,23 @@ use std::time::{Duration, Instant};
 
 const START: Duration = Duration::from_secs(60); // npx may have to fetch it first
 const CALL: Duration = Duration::from_secs(120);
+pub const PAGE_AGAIN: Duration = Duration::from_secs(3);
 const LOOK_TIME: Duration = Duration::from_secs(3);
 const TICK: Duration = Duration::from_millis(50);
 const LINE: u64 = 5_000_000;
 const RESULT: usize = 12_000;
+/// Something a program has to say unasked.
+pub enum News {
+    Say(String), // aloud, and nothing more
+    Remark { text: String, about: String, now: bool }, // said by the assistant, to begin a talk; `about` is for the assistant alone; `now`: they asked for it
+    Ask(String), // the assistant is to say something, and this tells what about
+}
+
 const LOOK: &str = "look"; // not the model's: its text is put before every message
+const PAGE: &str = "page"; // for its tab: a text for the user alone
+const CONSOLE: &str = "console"; // for its tab too: lines typed and what came of them
+const ENTER: &str = "enter"; // what the user types there
+pub const CONSOLE_AGAIN: Duration = Duration::from_millis(500);
 const BACK: &str = "take_back"; // nor is this: the user's Undo
 const TRIGGERS: &str = "triggers"; // what it can be made to start at a set time
 const TRIGGER: &str = "trigger"; // starts one of those; the user has allowed it before
@@ -42,7 +55,7 @@ struct Tool {
 
 impl Tool {
     fn hidden(&self) -> bool {
-        [LOOK, BACK, TRIGGERS, TRIGGER].contains(&self.real.as_str())
+        [LOOK, PAGE, CONSOLE, ENTER, BACK, TRIGGERS, TRIGGER].contains(&self.real.as_str())
     }
 }
 
@@ -79,6 +92,34 @@ pub struct Trigger {
 
 /// What it says it is at.
 pub type Doing = Arc<Mutex<String>>;
+
+/// Lines that were entered somewhere, such as in a shell, by the user or the assistant.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Console {
+    version: u64,
+    pub folder: String, // where it is now
+    pub busy: bool, // the last line is still at work
+    pub lines: Vec<Entered>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Entered {
+    pub own: bool, // by the user
+    pub at: String,
+    pub folder: String,
+    pub command: String,
+    pub output: String,
+    pub end: String, // only if there is something to say about it
+}
+
+#[derive(Default)]
+struct Watched {
+    last: Option<Arc<Console>>,
+    asked: Option<Instant>,
+    asking: bool,
+}
 
 /// Work in the background, sent from a chat.
 #[derive(Clone)]
@@ -138,10 +179,12 @@ struct Wire {
     group: Mutex<Option<Group>>, // none once it is gone: its number may be another's then
     log: Mutex<String>,
     said: Mutex<String>, // the last it had to say by itself, and when
+    page: Mutex<(String, Option<Instant>)>, // what its tab says, and when that was last asked for
+    console: Mutex<Watched>,
     triggers: Mutex<Vec<Trigger>>,
     plans: Mutex<Vec<Value>>, // what it wants started later
     timed: AtomicBool, // whether anything can be started later
-    news: Mutex<Vec<String>>, // of that, what is worth hearing
+    news: Mutex<Vec<News>>, // of that, what is worth hearing
     fresh: AtomicBool, // something about it has changed
     wake: Wake,
 }
@@ -155,7 +198,7 @@ impl Program {
     pub fn start(card: Card, wake: Wake) -> Self {
         let wire = Caller(Arc::new(Wire {
             id: card.id.clone(), title: card.title.clone(), asked: card.asked, state: Mutex::new(State::Starting), tools: Mutex::default(), stdin: Mutex::default(), waiting: Mutex::default(), wishes: Mutex::default(), jobs: Mutex::default(), ends: Mutex::default(),
-            next: AtomicU64::new(1), group: Mutex::default(), log: Mutex::default(), said: Mutex::default(), triggers: Mutex::default(), plans: Mutex::default(), timed: AtomicBool::new(false), news: Mutex::default(), fresh: AtomicBool::new(false), wake,
+            next: AtomicU64::new(1), group: Mutex::default(), log: Mutex::default(), said: Mutex::default(), page: Mutex::default(), console: Mutex::default(), triggers: Mutex::default(), plans: Mutex::default(), timed: AtomicBool::new(false), news: Mutex::default(), fresh: AtomicBool::new(false), wake,
         }));
         let (caller, folder, command, env) = (wire.clone(), card.folder.clone(), card.command.clone(), card.env.clone());
         // This thread stays as long as the program does: the system ends the program with it, however the app goes.
@@ -440,10 +483,18 @@ impl Caller {
                 "notifications/message" => {
                     let known = ["info", "notice", "warning", "error", "critical", "alert", "emergency"];
                     if let Some(text) = given["data"].as_str().or(given["data"]["message"].as_str()).filter(|_| given["level"].as_str().is_some_and(|l| known.contains(&l))) {
-                        let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect();
-                        self.say(&text);
+                        let plain = |text: &str, most: usize| -> String { text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(most).collect() };
+                        let (chat, about) = (&given["data"]["chat"], given["data"]["about"].as_str().unwrap_or_default());
+                        let new = match chat.as_str() {
+                            Some("say") => News::Remark { text: plain(text, 600), about: plain(about, 1000), now: given["data"]["now"] == true },
+                            Some("ask") => News::Ask(plain(text, 2000)),
+                            _ => News::Say(plain(text, 300)),
+                        };
+                        if !matches!(new, News::Ask(_)) {
+                            self.say(&plain(text, 300));
+                        }
                         if given["level"] != "info" {
-                            self.0.news.lock().unwrap().push(text);
+                            self.0.news.lock().unwrap().push(new);
                         }
                     }
                     return (self.0.wake)();
@@ -516,7 +567,7 @@ impl Caller {
     }
 
     /// What it wants heard, once.
-    pub fn news(&self) -> Vec<String> {
+    pub fn news(&self) -> Vec<News> {
         std::mem::take(&mut self.0.news.lock().unwrap())
     }
 
@@ -639,6 +690,61 @@ impl Caller {
         self.list_triggers();
         let text = self.looks().then(|| self.call(LOOK, &json!({}), LOOK_TIME, None).unwrap_or("(not known just now)".into()))?;
         (!text.is_empty()).then(|| format!("{}:\n{text}", self.0.title))
+    }
+
+    /// What it has to say in its tab. While that is open, this is asked again and again.
+    pub fn page(&self) -> String {
+        let mut page = self.0.page.lock().unwrap();
+        if self.has_hidden(PAGE) && page.1.is_none_or(|at| at.elapsed() >= PAGE_AGAIN) {
+            page.1 = Some(Instant::now());
+            let me = self.clone();
+            std::thread::spawn(move || {
+                let Ok(text) = me.call(PAGE, &json!({}), LOOK_TIME, None) else { return };
+                if std::mem::replace(&mut me.0.page.lock().unwrap().0, text.clone()) != text {
+                    me.0.fresh.store(true, Relaxed);
+                    (me.0.wake)();
+                }
+            });
+        }
+        page.0.clone()
+    }
+
+    pub fn has_console(&self) -> bool {
+        self.has_hidden(CONSOLE) && self.has_hidden(ENTER)
+    }
+
+    /// What was entered so far. While its tab is open, this is asked again and again; only what is new is sent.
+    pub fn console(&self) -> Option<Arc<Console>> {
+        let mut now = self.0.console.lock().unwrap();
+        if !now.asking && self.over().is_none() && now.asked.is_none_or(|at| at.elapsed() >= CONSOLE_AGAIN) {
+            (now.asking, now.asked) = (true, Some(Instant::now()));
+            let (me, version) = (self.clone(), now.last.as_ref().map_or(0, |c| c.version));
+            std::thread::spawn(move || {
+                let given = me.call_with(CONSOLE, &json!({"version": version}), None, false, LOOK_TIME, None, None);
+                let new = given.ok().and_then(|(_, more)| serde_json::from_value::<Console>(more["console"].clone()).ok());
+                let mut now = me.0.console.lock().unwrap();
+                now.asking = false;
+                if let Some(new) = new {
+                    now.last = Some(Arc::new(new));
+                    me.0.fresh.store(true, Relaxed);
+                    (me.0.wake)();
+                }
+            });
+        }
+        now.last.clone()
+    }
+
+    /// Hands over what the user typed there, or without that their wish to stop what is at work.
+    pub fn enter(&self, line: Option<String>) {
+        let (me, args) = (self.clone(), line.map_or(json!({"stop": true}), |l| json!({"text": l})));
+        self.0.said.lock().unwrap().clear();
+        std::thread::spawn(move || {
+            if let Err(why) = me.call(ENTER, &args, CALL, None) {
+                me.say(&why);
+            }
+            me.0.console.lock().unwrap().asked = None;
+            (me.0.wake)();
+        });
     }
 
     pub fn schemas(&self) -> Vec<Value> {

@@ -39,7 +39,7 @@ const ALIKE: [(&str, &str); 24] = [
     ("worried", "nervous"), ("concerned", "nervous"), ("anxious", "nervous"), ("relief", "relieved"), ("nods", "nod"), ("curious", "tilt"),
 ];
 
-static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]*\[\s*([A-Za-z]{2,16})(?:[\s,/+&]+([A-Za-z]{2,16}))?\s*\][ \t]*").unwrap());
+static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]*\[\s*([A-Za-z]{2,16})(?:[\s,/+&]+([A-Za-z]{2,16}))?\s*\]:?[ \t]*").unwrap());
 static BEGUN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]*\[[A-Za-z\s,/+&]{0,36}$").unwrap());
 
 /// The names that marks can have, for as long as a reply takes; none while Expressions is off or the figure has no faces.
@@ -49,6 +49,11 @@ pub struct Marks(Vec<String>);
 impl Marks {
     pub fn now() -> Self {
         Marks(CAN.with_borrow(|c| c.iter().flatten().map(|n| n.0.clone()).collect()))
+    }
+
+    /// One more, for something else than a face.
+    pub fn add(&mut self, name: &str) {
+        self.0.push(name.into());
     }
 
     fn known(&self, word: &str) -> Option<String> {
@@ -147,6 +152,7 @@ mod tests {
             ("One.\n[smile] Two.", "One.\nTwo.", &["smile"]),
             ("He wrote it [sic] so.", "He wrote it [sic] so.", &[]),
             ("Press [Enter] now, then [1].", "Press [Enter] now, then [1].", &[]),
+            ("[smile]: Good.", "Good.", &["smile"]),
             ("[smile]", "", &["smile"]),
         ] {
             let (is, named) = marks.split(text);

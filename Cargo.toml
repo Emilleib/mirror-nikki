@@ -29,7 +29,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 futures = { version = "0.3", default-features = false, features = ["std", "executor"] }
 kbvm = { version = "0.1.7", features = ["compose", "x11"] }
 pulseaudio = "0.3.2"
-x11rb = { version = "0.13", features = ["cursor", "randr", "resource_manager", "shm"] }
+x11rb = { version = "0.13", features = ["cursor", "randr", "resource_manager", "shape", "shm"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"

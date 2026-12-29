@@ -1,9 +1,10 @@
 //! What stands in the panel: a tab for each module that has a page, and More, where modules are chosen.
+use crate::panel::console;
 use crate::panel::dress::{Colours, Dress};
 use crate::Error;
 use crate::modules::{Card, Kind, Module, Store, are_on, can_do, create_program, find, has, scripts, seconds, tick, words};
 use crate::modules::faces::{self, Showing};
-use crate::modules::program::{Program, Trigger};
+use crate::modules::program::{CONSOLE_AGAIN, PAGE_AGAIN, Program, Trigger};
 use crate::modules::wardrobe::{self, Wardrobe};
 use crate::notices::{self, Notices};
 use crate::wake::{self, Waker};
@@ -67,6 +68,11 @@ impl Entry {
             Entry::On(module) => &module.card,
         }
     }
+
+    /// Whether it is a program with a tab of its own; the others have all they need under More.
+    fn has_tab(&self) -> bool {
+        matches!(self, Entry::Program(card, Some(_)) if !card.icon.is_empty())
+    }
 }
 
 fn field<'a>(look: &Look, text: &'a mut String, hint: &str) -> egui::TextEdit<'a> {
@@ -102,6 +108,7 @@ pub struct Desk {
     wake: Wake,
     adding: Option<(String, String, String)>, // a program: name, command, what is wrong with them
     added: bool,
+    typing: BTreeMap<String, console::Typing>, // in the consoles of programs
     filling: BTreeMap<String, BTreeMap<String, String>>, // settings of programs, as they stand in the fields
     next: u64, // when modules are asked again whether they want something
     notices: Option<Notices>, // while that part is on
@@ -121,7 +128,7 @@ impl Desk {
         });
         let settings = kept.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
         let _ = std::fs::remove_dir_all(folder.join("kept/running")); // copies of scripts that were cut off
-        let mut desk = Desk { looking: String::new(), open: BTreeMap::new(), begun: Vec::new(), outfits: Vec::new(), folder: folder.into(), settings, entries: Vec::new(), wrong: Vec::new(), trouble, wake: wake.clone(), adding: None, added: false, filling: BTreeMap::new(), next: 0, notices: None, waker: None, woken: false, showing: Showing::default(), talk: Talk::new(folder, wake.clone()), dress: Dress::new(folder, wake) };
+        let mut desk = Desk { looking: String::new(), open: BTreeMap::new(), begun: Vec::new(), outfits: Vec::new(), folder: folder.into(), settings, entries: Vec::new(), wrong: Vec::new(), trouble, wake: wake.clone(), adding: None, added: false, typing: BTreeMap::new(), filling: BTreeMap::new(), next: 0, notices: None, waker: None, woken: false, showing: Showing::default(), talk: Talk::new(folder, wake.clone()), dress: Dress::new(folder, wake) };
         desk.talk.muted = desk.settings.muted;
         desk.search();
         desk.talk.parts(desk.has("listening"), desk.has("voice"));
@@ -209,6 +216,12 @@ impl Desk {
 
     fn set_file(&self, id: &str) -> PathBuf {
         self.folder.join("set").join(format!("{id}.json"))
+    }
+
+    fn set_all(&mut self, id: &str, set: &BTreeMap<String, String>) {
+        let kept = write_secret(&self.set_file(id), &serde_json::json!(set).to_string());
+        self.trouble = kept.err().map(|err| format!("That could not be kept: {err}"));
+        self.search(); // it starts anew with them
     }
 
     fn start(&self, card: Card) -> Entry {
@@ -419,6 +432,7 @@ impl Desk {
         let mut tabs: Vec<&Card> = self.entries.iter().filter_map(|e| match e {
             Entry::On(m) if m.has_page() => Some(&m.card),
             Entry::Part(card) if !card.icon.is_empty() => Some(card),
+            Entry::Program(card, _) if e.has_tab() => Some(card),
             _ => None,
         }).collect();
         tabs.sort_by_key(|c| ["chat", "history", "", "llm"].iter().position(|p| *p == c.id).unwrap_or(2));
@@ -482,6 +496,49 @@ impl Desk {
         }
         if tab == notices::ID && let Some(notices) = &mut self.notices {
             return notices.page(ui, look);
+        }
+        if let Some(Entry::Program(card, Some(program))) = self.entries.iter().find(|e| e.card().id == tab) {
+            let small = |text: &str, tone: [f32; 3]| egui::Label::new(RichText::new(text).small().color(color(tone))).wrap();
+            if let Some(why) = program.trouble() {
+                ui.add(small(&format!("It does not work: {why}"), look.danger));
+            }
+            let (says, said) = (program.caller().page(), program.said());
+            if !says.is_empty() {
+                ui.add(egui::Label::new(&says).wrap());
+                ui.add_space(4.0);
+            }
+            if !said.is_empty() {
+                ui.add(small(&said, look.muted));
+            }
+            let has_console = program.caller().has_console();
+            if !has_console || !program.caller().jobs().is_empty() || !program.caller().buttons().is_empty() {
+                ui.horizontal_wrapped(|ui| buttons(ui, look, program));
+                ui.add_space(6.0);
+            }
+            if has_console && let Some(now) = program.caller().console() {
+                // The rest of the panel, but for a line that opens the settings.
+                let rest = ui.clip_rect().height() - 28.0 - ui.min_rect().height() - if card.settings.is_empty() { 0.0 } else { 34.0 };
+                let act = ui.scope(|ui| console::show(ui, look, self.talk.name(), &now, self.typing.entry(card.id.clone()).or_default(), rest)).inner;
+                match act {
+                    Some(console::Act::Enter(line)) => program.caller().enter(Some(line)),
+                    Some(console::Act::Stop) => program.caller().enter(None),
+                    None => {}
+                }
+            }
+            let id = card.id.clone();
+            let set = if has_console && !card.settings.is_empty() {
+                egui::CollapsingHeader::new("Settings").id_salt((&id, "settings")).show(ui, |ui| fields(ui, look, card, &mut self.filling)).body_returned.flatten()
+            } else {
+                fields(ui, look, card, &mut self.filling)
+            };
+            if has_console {
+                ui.ctx().request_repaint_after(CONSOLE_AGAIN);
+            }
+            ui.ctx().request_repaint_after(PAGE_AGAIN);
+            if let Some(set) = set {
+                self.set_all(&id, &set);
+            }
+            return;
         }
         let Some(Entry::On(module)) = self.entries.iter_mut().find(|e| e.card().id == tab) else { return self.more(ui, look) };
         module.page(ui, look);
@@ -665,14 +722,8 @@ impl Desk {
                         if let Some(said) = running.as_ref().map(Program::said).filter(|s| !s.is_empty()) {
                             ui.add(small(&said, look.text));
                         }
-                        if let Some(caller) = running.as_ref().filter(|p| p.trouble().is_none()).map(Program::caller) {
-                            let jobs = caller.jobs();
-                            jobs.iter().for_each(|job| at_work(ui, look, &job.title, job));
-                            for (name, tool) in if jobs.is_empty() { caller.buttons() } else { Vec::new() } {
-                                if ui.button(name).clicked() {
-                                    caller.press(&tool);
-                                }
-                            }
+                        if let Some(running) = running.as_ref().filter(|_| !entry.has_tab()) {
+                            buttons(ui, look, running);
                         }
                     }
                     if open && matches!(entry, Entry::Program(..)) {
@@ -684,18 +735,8 @@ impl Desk {
                             ui.add(small("Let it act without asking me", look.text));
                         });
                     }
-                    if open && !card.settings.is_empty() && !matches!(entry, Entry::Off(..)) {
-                        let now: BTreeMap<String, String> = card.settings.iter().map(|s| (s.name.clone(), card.env.iter().rfind(|e| e.0 == s.name).map(|e| e.1.clone()).unwrap_or_default())).collect();
-                        let filling = self.filling.entry(card.id.clone()).or_insert_with(|| now.clone());
-                        for s in &card.settings {
-                            ui.add(small(&s.title, look.text));
-                            let text = filling.entry(s.name.clone()).or_default();
-                            let edit = if s.kind == Kind::Lines { egui::TextEdit::multiline(text).desired_rows(2) } else { egui::TextEdit::singleline(text).password(s.kind == Kind::Secret) };
-                            ui.add(edit.hint_text(RichText::new(&s.hint).color(color(look.muted))).desired_width(f32::INFINITY).margin(Margin::symmetric(8, 7)));
-                        }
-                        if *filling != now && ui.button("Save").clicked() {
-                            saved = Some((card.id.clone(), filling.clone()));
-                        }
+                    if open && !card.settings.is_empty() && !matches!(entry, Entry::Off(..)) && !entry.has_tab() {
+                        saved = fields(ui, look, card, &mut self.filling).map(|set| (card.id.clone(), set)).or(saved.take());
                     }
                     if let Entry::Off(_, Some(why)) = entry {
                         ui.add(small(why, look.danger));
@@ -716,9 +757,7 @@ impl Desk {
             self.turn(at);
         }
         if let Some((id, set)) = saved {
-            let kept = write_secret(&self.set_file(&id), &serde_json::json!(set).to_string());
-            self.trouble = kept.err().map(|err| format!("That could not be kept: {err}"));
-            self.search(); // it starts anew with them
+            self.set_all(&id, &set);
         }
         if let Some(id) = freed {
             let free = &mut self.settings.free;
@@ -732,6 +771,45 @@ impl Desk {
             ui.add(small(&format!("{name}: {why}"), look.danger));
         }
     }
+}
+
+/// What a program is at, or what can be pressed there.
+fn buttons(ui: &mut Ui, look: Look, program: &Program) {
+    if program.trouble().is_some() {
+        return;
+    }
+    let (caller, jobs) = (program.caller(), program.caller().jobs());
+    jobs.iter().for_each(|job| at_work(ui, look, &job.title, job));
+    for (name, tool) in if jobs.is_empty() { caller.buttons() } else { Vec::new() } {
+        if ui.button(name).clicked() {
+            caller.press(&tool);
+        }
+    }
+}
+
+/// The settings of a program; all of them, once they want them kept. Where there is only something to choose, that is at once.
+fn fields(ui: &mut Ui, look: Look, card: &Card, filling: &mut BTreeMap<String, BTreeMap<String, String>>) -> Option<BTreeMap<String, String>> {
+    let now: BTreeMap<String, String> = card.settings.iter().map(|s| (s.name.clone(), card.env.iter().rfind(|e| e.0 == s.name).map(|e| e.1.clone()).unwrap_or_default())).collect();
+    let filling = filling.entry(card.id.clone()).or_insert_with(|| now.clone());
+    for s in &card.settings {
+        ui.add(egui::Label::new(RichText::new(&s.title).small().color(color(look.text))).wrap());
+        let text = filling.entry(s.name.clone()).or_default();
+        if s.kind == Kind::Choice {
+            let chosen = s.options.iter().find(|o| *o == text).or(s.options.first()).cloned().unwrap_or_default();
+            egui::ComboBox::from_id_salt((&card.id, &s.name)).selected_text(&chosen).width(ui.available_width()).show_ui(ui, |ui| {
+                for o in &s.options {
+                    if ui.selectable_label(*o == chosen, RichText::new(o).color(color(look.text))).clicked() && *o != chosen {
+                        *text = o.clone();
+                    }
+                }
+            });
+            continue;
+        }
+        let edit = if s.kind == Kind::Lines { egui::TextEdit::multiline(text).desired_rows(2) } else { egui::TextEdit::singleline(text).password(s.kind == Kind::Secret) };
+        ui.add(edit.hint_text(RichText::new(&s.hint).color(color(look.muted))).desired_width(f32::INFINITY).margin(Margin::symmetric(8, 7)));
+    }
+    let at_once = card.settings.iter().all(|s| s.kind == Kind::Choice);
+    (*filling != now && (at_once || ui.button("Save").clicked())).then(|| filling.clone())
 }
 
 /// Which tabs fit into the room, in their order. The one that is open always does; if not all fit, there is room for the arrow.

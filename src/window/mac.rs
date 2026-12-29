@@ -709,6 +709,38 @@ impl Screen {
         Ok(())
     }
 
+    /// Lets clicks through her to what lies behind, or no longer.
+    pub fn through(&mut self, on: bool, at: Area, density: f64) -> Result<(), Error> {
+        if on {
+            if let Some(sheet) = &self.figure {
+                sheet.window.setIgnoresMouseEvents(true);
+            }
+            return Ok(());
+        }
+        // Once told either way, a window no longer lets clicks through where nothing is drawn: only a new one does.
+        let Some(before) = self.figure.take() else { return Ok(()) };
+        self.show(Who::Figure, at, density)?;
+        if let Some(sheet) = self.figure.as_mut().filter(|s| s.size == before.size) {
+            sheet.pixels.copy_from_slice(&before.pixels);
+        }
+        self.send(Who::Figure)?;
+        self.veil();
+        before.window.orderOut(None);
+        before.window.close();
+        Ok(())
+    }
+
+    /// Whether it is always known where the pointer is.
+    pub fn sure(&self) -> bool {
+        true
+    }
+
+    /// Where the pointer is on the screen.
+    pub fn pointer(&self) -> Result<Option<(i32, i32)>, Error> {
+        let at = NSEvent::mouseLocation();
+        Ok(Some((at.x.floor() as i32, (top() - at.y).floor() as i32)))
+    }
+
     /// The pointer over the panel.
     pub fn cursor(&mut self, icon: egui::CursorIcon) -> Result<(), Error> {
         match icon {

@@ -250,6 +250,71 @@ fn live() {
     h.picture("live");
 }
 
+/// What was to be said, as the voice heard it.
+fn aloud(h: &mut Hand, voice: &Pretend, many: usize) -> Vec<String> {
+    for _ in 0..200 {
+        h.desk.work();
+        if voice.heard.lock().unwrap().len() >= many {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    voice.heard.lock().unwrap().iter().map(|a| a.body["input"].as_str().unwrap().to_string()).collect()
+}
+
+fn with_a_voice(name: &str, llm: &Pretend, small: &str) -> (Hand, Pretend) {
+    let mut h = Hand::new(name);
+    let voice = pretend((0..9).map(|_| (200, "no sound".into())).collect());
+    set(&mut h, &llm.url, &["llm", "chat", "voice", "tasks"]);
+    std::fs::write(h.folder.join("llm.json"), json!({"url": llm.url, "model": "large", "small": small, "voice": {"url": voice.url, "model": "v", "voice": "vera"}}).to_string()).unwrap();
+    h.desk = Desk::new(&h.folder, Arc::new(|| ()));
+    h.give(vec![]);
+    (h, voice)
+}
+
+#[test]
+fn a_small_model_leads_up_to_a_reminder() {
+    let llm = pretend(vec![say("\"The fern has been very patient\""), say("It is 17:00: water it!"), (503, "{}".into())]);
+    let (mut h, voice) = with_a_voice("lead", &llm, "small");
+    h.desk.talk.remind("tasks", "Fern", "Water the fern");
+    assert!(h.desk.talk.unheard.is_some(), "seen at once");
+    assert_eq!(aloud(&mut h, &voice, 2).join(" "), "The fern has been very patient. Water the fern");
+    assert_eq!(llm.heard.lock().unwrap()[0].body["model"], "small");
+    for n in [3, 4] { // words that do not fit, and none at all
+        h.desk.talk.remind("tasks", "Fern", "Water the fern");
+        assert!(aloud(&mut h, &voice, n).last().unwrap().ends_with(": Water the fern"));
+    }
+    let llm = pretend(vec![]);
+    let (mut h, voice) = with_a_voice("lead-none", &llm, "");
+    h.desk.talk.remind("tasks", "Fern", "Water the fern");
+    assert!(aloud(&mut h, &voice, 1)[0].ends_with(": Water the fern"));
+}
+
+#[test]
+fn the_two_models_never_work_at_once() {
+    // While the large one thinks, the small one is not asked.
+    let slow = || (200, event(json!({"content": "Well"}), None) + "…");
+    let llm = pretend(vec![slow()]);
+    let (mut h, voice) = with_a_voice("lead-busy", &llm, "small");
+    send(&mut h, "think hard");
+    h.desk.talk.remind("tasks", "Fern", "Water the fern");
+    assert!(aloud(&mut h, &voice, 1)[0].ends_with(": Water the fern"));
+    assert!(llm.heard.lock().unwrap().iter().all(|a| a.body["model"] == "large"));
+    // While the small one looks for words, they begin to talk: it is let go, and the reminder said without it.
+    let llm = pretend(vec![slow(), say("Hello.")]);
+    let (mut h, voice) = with_a_voice("lead-cut", &llm, "small");
+    h.desk.talk.remind("tasks", "Fern", "Water the fern");
+    for _ in 0..100 {
+        if !llm.heard.lock().unwrap().is_empty() { break }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    send(&mut h, "hello");
+    assert!(aloud(&mut h, &voice, 1)[0].ends_with(": Water the fern"));
+    h.wait("Hello.");
+    let models: Vec<_> = llm.heard.lock().unwrap().iter().map(|a| a.body["model"].as_str().unwrap().to_string()).collect();
+    assert_eq!(models, ["small", "large"], "the pretend service takes the second only once the first was let go");
+}
+
 #[test]
 fn a_shortcut_for_the_microphone() {
     let mut h = Hand::new("shortcut");

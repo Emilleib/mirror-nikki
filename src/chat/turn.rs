@@ -22,9 +22,16 @@ const HISTORY_LETTERS: usize = 24_000;
 pub struct Who {
     pub name: String,
     pub character: String,
+    pub passing: bool, // it is small talk, which is not kept unless it becomes more
+    pub simply: Option<String>, // all that a small model is told, in place of the rest
 }
 
-/// A line of a chat: `role` is user, assistant, act (something she did), shown (what the model does not get) or sys (something that went wrong).
+/// Named by the assistant before a reply where small talk becomes something worth keeping, and where it does not.
+pub const KEEP: &str = "keep";
+pub const CHAT: &str = "chat";
+const WHICH: &str = "[From the app, not from them. Begin your reply with one of two marks. [keep] if they want something done, explained, worked out, worded, decided or remembered, or ask a question of fact; [chat] for chit-chat, moods, jokes and greetings. Then answer as always, and never speak of the marks.]";
+
+/// A line of a chat: `role` is user, assistant, cue (why she began to speak; the user does not see it), act (something she did), shown (what the model does not get) or sys (something that went wrong).
 #[derive(Clone, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
 pub struct Line {
     pub role: String,
@@ -187,6 +194,8 @@ pub struct Turn {
     pub live: String, // what she is saying, with the marks for her face
     pub aloud: Vec<String>, // whole sentences of it, for her voice, also with them
     pub marks: Marks,
+    pub cue: bool, // she speaks of her own accord
+    pub keep: bool, // it is no longer small talk
     sentences: Sentences,
     quiet: bool,
     acted: bool,
@@ -208,14 +217,19 @@ impl Turn {
             Brain::Claude(mind, session) => (Service::default(), Some((mind, session))),
         };
         let mut work = recent(history);
-        work.push(json!({"role": "user", "content": text}));
-        let mut turn = Turn { service, claude: None, doing: String::new(), leaves: Vec::new(), session: None, unsaid: false, lent: Vec::new(), calls: VecDeque::new(), asking: Vec::new(), free: false, held: None, message: Value::Null, asked: text.into(), chat: 0, news_only: false, progress: Doing::default(), answers: Vec::new(), who, only, without, work, live: String::new(), aloud: Vec::new(), marks: Marks::default(), sentences: Sentences::default(), quiet: false, acted: false, spoke: false, steps: 0, stop: Arc::default(), news: channel().1, wake };
+        let given = if who.passing { format!("{text}\n\n{WHICH}") } else { text.to_string() }; // beside their words, or small models forget it
+        work.push(json!({"role": "user", "content": given}));
+        let mut turn = Turn { service, claude: None, doing: String::new(), leaves: Vec::new(), session: None, unsaid: false, lent: Vec::new(), calls: VecDeque::new(), asking: Vec::new(), free: false, held: None, message: Value::Null, asked: text.into(), chat: 0, news_only: false, progress: Doing::default(), answers: Vec::new(), who, only, without, work, live: String::new(), aloud: Vec::new(), marks: Marks::default(), cue: false, keep: false, sentences: Sentences::default(), quiet: false, acted: false, spoke: false, steps: 0, stop: Arc::default(), news: channel().1, wake };
         if turn.mine(modules).iter().any(|m| m.id() == faces::ID) {
             turn.marks = Marks::now();
         }
+        if turn.who.passing {
+            turn.marks.add(KEEP);
+            turn.marks.add(CHAT);
+        }
         match claude {
             None => turn.ask(modules),
-            Some((mind, session)) => turn.claude(mind, session, history, text, modules),
+            Some((mind, session)) => turn.claude(mind, session, history, &given, modules),
         }
         turn
     }
@@ -415,7 +429,9 @@ impl Turn {
     }
 
     fn said(&mut self) -> Vec<Line> {
-        let said = self.marks.split(&std::mem::take(&mut self.live)).0.trim().to_string();
+        let (said, marks) = self.marks.split(&std::mem::take(&mut self.live));
+        let said = said.trim().to_string();
+        self.keep |= marks.iter().any(|m| m == KEEP);
         self.spoke |= !said.is_empty();
         self.aloud.extend(self.sentences.end());
         if said.is_empty() { Vec::new() } else { vec![line("assistant", said)] }
@@ -573,7 +589,7 @@ fn recent(lines: &[Line]) -> Vec<Value> {
     for l in lines {
         match (l.role.as_str(), turns.last_mut()) {
             ("user", _) => turns.push((&l.text, Vec::new())),
-            ("report" | "job", _) => turns.push((&l.text, Vec::new())),
+            ("report" | "job" | "cue", _) => turns.push((&l.text, Vec::new())),
             ("assistant", Some(turn)) => turn.1.push(&l.text),
             _ => {}
         }
@@ -588,6 +604,9 @@ fn recent(lines: &[Line]) -> Vec<Value> {
 }
 
 pub fn prompt(who: &Who, modules: &[Hand], alone: bool) -> String {
+    if let Some(simply) = &who.simply {
+        return simply.clone();
+    }
     format!("{}\n{}", persona(who, modules, alone, None), state(modules))
 }
 

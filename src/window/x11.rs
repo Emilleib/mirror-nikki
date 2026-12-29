@@ -17,6 +17,7 @@ use std::time::Duration;
 use x11rb::connection::{Connection, RequestConnection as _};
 use x11rb::protocol::Event;
 use x11rb::protocol::randr::{self, ConnectionExt as _};
+use x11rb::protocol::shape::{self, ConnectionExt as _};
 use x11rb::protocol::shm::{self, ConnectionExt as _};
 use x11rb::protocol::xkb::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::*;
@@ -88,6 +89,8 @@ pub struct Screen {
     copied: String,
     cursors: Option<x11rb::cursor::Handle>,
     time: u32, // of the last press
+    sure: bool, // whether the server always knows where the pointer is
+    nudge: Window, // see through()
     told: VecDeque<Told>,
 }
 
@@ -253,8 +256,12 @@ impl Screen {
         x.randr_select_input(root, randr::NotifyMask::SCREEN_CHANGE)?;
         x.change_window_attributes(root, &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE))?;
         let cursors = x11rb::resource_manager::new_from_default(&x).ok().and_then(|r| x11rb::cursor::Handle::new(&x, number, &r).ok()?.reply().ok());
+        let sure = !x.query_extension(b"XWAYLAND")?.reply()?.present;
         let bell = Arc::new(rustix::event::eventfd(0, rustix::event::EventfdFlags::CLOEXEC | rustix::event::EventfdFlags::NONBLOCK)?);
-        Ok(Screen { x, root, atoms, visual, colormap, bell, figure: None, panel: None, keys: None, copied: String::new(), cursors, time: 0, told: VecDeque::new() })
+        let nudge = x.generate_id()?;
+        let looks = CreateWindowAux::new().background_pixel(0).border_pixel(0).colormap(colormap).override_redirect(1);
+        x.create_window(32, nudge, root, 0, 0, 1, 1, 0, WindowClass::INPUT_OUTPUT, visual, &looks)?.check()?;
+        Ok(Screen { x, root, atoms, visual, colormap, bell, figure: None, panel: None, keys: None, copied: String::new(), cursors, time: 0, sure, nudge, told: VecDeque::new() })
     }
 
     /// Ends a wait, from any thread.
@@ -366,6 +373,32 @@ impl Screen {
             self.x.send_event(false, self.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, event)?;
         }
         Ok(())
+    }
+
+    /// Lets clicks through her to what lies behind, or no longer. GNOME does not look again at what is under a resting pointer when only
+    /// the shape changes, but it does when a window comes or goes: hence the other one, a single clear pixel.
+    pub fn through(&mut self, on: bool, at: Area, _density: f64) -> Result<(), Error> {
+        let Some(sheet) = &self.figure else { return Ok(()) };
+        if on {
+            self.x.shape_rectangles(shape::SO::SET, shape::SK::INPUT, ClipOrdering::UNSORTED, sheet.id, 0, 0, &[])?;
+            self.x.configure_window(self.nudge, &ConfigureWindowAux::new().x(at.x).y(at.y))?;
+            self.x.map_window(self.nudge)?;
+        } else {
+            self.x.shape_mask(shape::SO::SET, shape::SK::INPUT, sheet.id, 0, 0, x11rb::NONE)?;
+            self.x.unmap_window(self.nudge)?;
+        }
+        Ok(())
+    }
+
+    /// Whether it is always known where the pointer is: XWayland hears of it only over X11's windows.
+    pub fn sure(&self) -> bool {
+        self.sure
+    }
+
+    /// Where the pointer is on the screen.
+    pub fn pointer(&self) -> Result<Option<(i32, i32)>, Error> {
+        let at = self.x.query_pointer(self.root)?.reply()?;
+        Ok(at.same_screen.then_some((at.root_x as i32, at.root_y as i32)))
     }
 
     /// The pointer over the panel.

@@ -548,6 +548,32 @@ impl Screen {
         Ok(())
     }
 
+    /// Lets clicks through her to what lies behind, or no longer.
+    pub fn through(&mut self, on: bool, _: Area, _density: f64) -> Result<(), Error> {
+        let looks = self.listed(Who::Figure) | if self.top { WS_EX_TOPMOST } else { 0 } | if on { WS_EX_TRANSPARENT } else { 0 };
+        if let Some(sheet) = &self.figure {
+            // SAFETY: a window of ours.
+            unsafe { SetWindowLongPtrW(sheet.window, GWL_EXSTYLE, looks as isize) };
+            if OVER.get() == Some(Who::Figure) {
+                OVER.set(None);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether it is always known where the pointer is.
+    pub fn sure(&self) -> bool {
+        true
+    }
+
+    /// Where the pointer is on the screen. Windows does not say while the screen is locked.
+    pub fn pointer(&self) -> Result<Option<(i32, i32)>, Error> {
+        let mut at = POINT { x: 0, y: 0 };
+        // SAFETY: writes the place.
+        let known = unsafe { GetCursorPos(&mut at) } != 0;
+        Ok(known.then_some((at.x, at.y)))
+    }
+
     /// The pointer over the panel.
     pub fn cursor(&mut self, icon: egui::CursorIcon) -> Result<(), Error> {
         ICON.set(match icon {

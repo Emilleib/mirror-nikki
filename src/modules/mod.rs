@@ -73,6 +73,8 @@ pub struct Setting {
     pub hint: String,
     #[serde(default)]
     pub kind: Kind,
+    #[serde(default)]
+    pub options: Vec<String>, // to choose from; the first is the usual one
 }
 
 #[derive(Deserialize, Clone, Copy, Default, PartialEq)]
@@ -82,6 +84,7 @@ pub enum Kind {
     Text,
     Lines,
     Secret,
+    Choice,
 }
 
 /// What is known of a module before any of it runs.
@@ -149,7 +152,7 @@ impl Card {
         if let Some(s) = a.settings.iter().find(|s| s.title.is_empty() || !s.name.starts_with(|c: char| c.is_ascii_uppercase()) || !s.name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')) {
             return Err(format!("extra.json: the setting \"{}\" needs a title, and a name of capitals, digits and _", s.name).into());
         }
-        Ok(Card { id: id.into(), title: a.title, about: a.about, rules: a.rules, icon: Vec::new(), needs: Some("chat"), own: true, mark: fingerprint(folder)?, source: String::new(), command: a.command, env: a.env.into_iter().collect(), folder: folder.canonicalize()?, asked: a.asked, settings: a.settings })
+        Ok(Card { id: id.into(), title: a.title, about: a.about, rules: a.rules, icon: a.icon, needs: Some("chat"), own: true, mark: fingerprint(folder)?, source: String::new(), command: a.command, env: a.env.into_iter().collect(), folder: folder.canonicalize()?, asked: a.asked, settings: a.settings })
     }
 
     /// What the user has set for it under that name.
@@ -275,7 +278,8 @@ pub fn find(folder: &Path) -> (Vec<Card>, Vec<(String, String)>) {
     folders.sort();
     for path in folders {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        if name.starts_with(['_', '.']) {
+        let kept_only = || std::fs::read_dir(&path).is_ok_and(|all| all.flatten().all(|e| e.file_name() == "data")); // what a module that is gone has left
+        if name.starts_with(['_', '.']) || kept_only() {
             continue;
         }
         match Card::read(&path) {

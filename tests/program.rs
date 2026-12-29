@@ -314,6 +314,115 @@ for line in sys.stdin:
     elif "id" in m: threading.Thread(target=work, args=(m["id"], p["name"], p.get("arguments", {})), daemon=True).start()
 "#;
 
+const TYPED: &str = r#"import json, sys, time
+say = lambda m: print(json.dumps({"jsonrpc": "2.0", **m}), flush=True)
+lines, version, busy = [{"own": False, "at": "09:00", "folder": "~", "command": "cd work", "output": "", "end": ""}], 1, False
+for line in sys.stdin:
+    m = json.loads(line); p = m.get("params", {})
+    if m["method"] == "initialize": say({"id": m["id"], "result": {"protocolVersion": p["protocolVersion"], "capabilities": {}, "serverInfo": {"name": "x", "version": "1"}}})
+    elif m["method"] == "tools/list": say({"id": m["id"], "result": {"tools": [{"name": "console"}, {"name": "enter"}, {"name": "count", "title": "Count"}]}})
+    elif "id" in m:
+        more, bad, args = {}, "", p["arguments"]
+        if p["name"] == "console":
+            if args["version"] != version: more = {"console": {"version": version, "folder": "~/work", "busy": busy, "lines": lines}}
+        elif args.get("stop"): busy = False; version += 1; lines[-1]["end"] = "stopped"
+        elif args["text"] == "bad": bad = "That is not for here."
+        else:
+            busy = args["text"] == "wait"; version += 1
+            lines.append({"own": True, "at": "09:01", "folder": "~/work", "command": args["text"], "output": "\n".join(f"{args['text']} {n}" for n in range(60 if args["text"] == "long" else 1))})
+        say({"id": m["id"], "result": {"content": [{"type": "text", "text": bad}], "isError": bool(bad), "_meta": more}})
+"#;
+
+#[test]
+fn a_tab_to_type_into() {
+    let mut h = Hand::new("program-console");
+    let dir = make(&h, "term", TYPED);
+    std::fs::write(dir.join("extra.json"), json!({"title": "Terminal", "about": "Runs lines.", "command": ["python3", "server.py"], "icon": [[4, 4, 20, 20]],
+        "settings": [{"name": "SHOWN", "title": "Shown", "hint": "yes or no"}]}).to_string()).unwrap();
+    let llm = pretend(vec![]);
+    begin(&mut h, &llm, "more");
+    h.click("Terminal");
+    h.wait_below("It can: Count.");
+    h.desk.go("term");
+    h.wait("$ cd work");
+    assert!(h.sees("~/work") && h.sees("Nikki  ~") && !h.sees("yes or no"), "{:?}", h.texts());
+    let enter = |h: &mut Hand, text: &str| {
+        h.write(text);
+        h.key(Key::Enter);
+    };
+    h.click("Type a command…");
+    enter(&mut h, "ls");
+    h.wait("ls 0");
+    assert!(h.sees("You  ~/work"));
+    enter(&mut h, "wait"); // the field is still theirs
+    h.wait("Running…");
+    enter(&mut h, "later");
+    h.picture("console");
+    h.click("Stop");
+    h.wait("stopped");
+    assert!(h.sees("later") && !h.sees("$ later"), "it waits in the field");
+    h.click("later");
+    h.key(Key::Enter);
+    h.wait("$ later");
+    for (key, there) in [(Key::ArrowUp, "later"), (Key::ArrowUp, "wait"), (Key::ArrowUp, "ls"), (Key::ArrowUp, "ls"), (Key::ArrowDown, "wait")] {
+        h.key(key);
+        assert!(h.texts().contains(&there), "{there}: {:?}", h.texts());
+    }
+    h.key(Key::Enter);
+    h.wait("Running…");
+    h.click("Stop");
+    h.until("the end", |h| !h.sees("Running…"));
+    h.click("Type a command…");
+    enter(&mut h, "bad");
+    h.wait("That is not for here.");
+    enter(&mut h, "long");
+    h.wait("long 59");
+    let (last, field) = (h.place("Type a command…"), h.seen.iter().find(|s| s.0.contains("long 59")).unwrap().1);
+    assert!(field.bottom() < last.y, "the newest is in view, above the field");
+    assert!(last.y < 640.0, "and the field too: {last:?}");
+    h.picture("console-long");
+    h.click("Settings");
+    h.wait_below("Shown");
+}
+
+#[test]
+fn a_small_model_tells_how_it_went() {
+    for (name, small) in [("program-small", say("The cake is ready.")), ("program-small-not", (503, json!({"error": {"message": "no room"}}).to_string()))] {
+        let mut h = Hand::new(name);
+        make(&h, "cake", LONG);
+        let could = small.0 == 200;
+        let mut answers = vec![call("cake_bake", json!({"title": "Birthday"})), say("It has begun."), small];
+        if !could {
+            answers.push(say("The cake is ready."));
+        }
+        let llm = pretend(answers);
+        begin(&mut h, &llm, "more");
+        std::fs::write(h.folder.join("llm.json"), json!({"url": llm.url, "model": "m", "small": "s"}).to_string()).unwrap(); // named by something else meanwhile
+        h.click("More");
+        h.click("Water glasses");
+        h.turn(-300.0);
+        h.wait_below("It can: Bake, Quick, Ring, stir.");
+        h.reach("Modules");
+        h.click("Chat");
+        send(&mut h, "bake");
+        h.wait("Water glasses: Bake");
+        h.click("Allow");
+        h.wait("Water glasses: Which cake?");
+        h.wait("It has begun.");
+        h.click("Allow");
+        h.wait("The cake is ready.");
+        let asked = told(&llm, 2);
+        assert_eq!((asked["model"].as_str(), asked.get("tools"), asked["messages"].as_array().unwrap().len()), (Some("s"), None, 2), "neither tools nor what was said before");
+        if !could {
+            let asked = told(&llm, 3);
+            assert!(asked["model"] == "m" && asked["messages"].to_string().contains("It has begun."));
+        }
+        let kept: Value = serde_json::from_slice(&std::fs::read(h.folder.join("chats.json")).unwrap()).unwrap();
+        let reports = kept["chats"][0]["lines"].as_array().unwrap().iter().filter(|l| l["role"] == "report").count();
+        assert_eq!(reports, 1, "{kept}");
+    }
+}
+
 #[test]
 fn work_in_the_background() {
     let mut h = Hand::new("program-long");

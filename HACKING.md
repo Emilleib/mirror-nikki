@@ -113,6 +113,19 @@ In more detail:
   it, and what would do (the Accessibility permission, or Full Disk Access) also opens every window and key, or nearly every file. Not on
   Windows, which hands them only to apps from an installer of its own kind.
 
+A second, small model may be named in the LLM tab (`small` in `llm.json`). It gets only what needs neither tools nor thought, each with a
+short order of its own in `chat/ask.rs` and no character, which makes small models solemn and wrong: telling how a job in the background
+went (if it fails, the usual model does it), and the few words before a reminder. The reminder itself is always said as it was written.
+It is not asked while the usual model works, as a computer may not have room for both.
+
+A program can have the assistant speak first (modules/README.md). That is a passing chat, `passing` in `chat/talk.rs`: it is never written to disk and
+goes half an hour after its last word. It stays if a tool did something, if they press Keep, or if the model marks its reply `[keep]`; it is asked to
+choose between that and `[chat]` with every message, as small models forget a mark that is only sometimes due.
+
+A right-click makes the figure step aside: `Screen::through` lets clicks pass, `system/aside.rs` says when to come back. Wayland does not tell
+where the pointer is over other windows, so there the figure takes clicks again for a few milliseconds now and then: if the pointer is
+over it, that is told at once.
+
 ## Building for the Mac
 
 `build/mac/build.sh` makes the Mac program on Linux; the first lines of `build/mac/cargo` say what that needs. `build/mac/stubs.py` lists the functions
